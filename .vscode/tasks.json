@@ -1,0 +1,59 @@
+{
+  // Thin wrappers around the Makefile so the terminal and VS Code stay in sync.
+  // $swiftc comes from the Swift extension (see extensions.json).
+  // Simulator choice lives in the Makefile (SIM ?= ...); override per-machine with
+  // `export SIM="iPad Pro 13-inch (M5)"` in your shell profile rather than editing this file.
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "tasks": [
+    {
+      "label": "Build",
+      "type": "shell",
+      "command": "make build",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$swiftc"
+    },
+    {
+      "label": "Install on Simulator",
+      "detail": "Build, boot the simulator, and install the app (used before debugging)",
+      "type": "shell",
+      "command": "make install",
+      "problemMatcher": "$swiftc",
+      "presentation": { "reveal": "silent", "revealProblems": "onProblem" }
+    },
+    {
+      "label": "Run on Simulator",
+      "detail": "Build, install, and launch with the app's stdout in the terminal",
+      "type": "shell",
+      "command": "make run",
+      "problemMatcher": "$swiftc"
+    },
+    {
+      "label": "Seed Example .kra Files",
+      "type": "shell",
+      "command": "make seed",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test KraKit",
+      "type": "shell",
+      "command": "make test",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": "$swiftc"
+    },
+    {
+      "label": "Regenerate Xcode Project",
+      "type": "shell",
+      "command": "make gen",
+      "problemMatcher": []
+    },
+    {
+      "label": "Clean",
+      "type": "shell",
+      "command": "make clean",
+      "problemMatcher": []
+    }
+  ]
+}

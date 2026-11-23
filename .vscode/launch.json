@@ -1,0 +1,24 @@
+{
+  // Debugging uses lldb-dap (Xcode's LLDB debug adapter), found via `xcrun` — no local paths needed.
+  // The target simulator is whichever one `make install` boots (SIM in the Makefile).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Ponita (iOS Simulator)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "preLaunchTask": "Install on Simulator",
+      "program": "${workspaceFolder}/build/Build/Products/Debug-iphonesimulator/Ponita.app",
+      "cwd": "${workspaceFolder}",
+      "initCommands": ["platform select ios-simulator"]
+    },
+    {
+      // Attach to an already-running instance, e.g. one started by the "Run on Simulator" task.
+      "name": "Attach to Ponita (iOS Simulator)",
+      "type": "lldb-dap",
+      "request": "attach",
+      "program": "${workspaceFolder}/build/Build/Products/Debug-iphonesimulator/Ponita.app/Ponita",
+      "initCommands": ["platform select ios-simulator"]
+    }
+  ]
+}

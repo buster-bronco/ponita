@@ -4,7 +4,7 @@ BUNDLE_ID := com.ponita.Ponita
 export DEVELOPER_DIR := /Applications/Xcode.app/Contents/Developer
 SHELL := /bin/bash
 
-.PHONY: gen build run seed test clean
+.PHONY: gen build install run seed test clean
 
 gen:
 	xcodegen generate
@@ -16,10 +16,13 @@ build: gen
 		| grep -v -e '^Failed frontend command' -e 'swift-frontend '   # drop compiler invocation dumps
 	@echo "Build OK"
 
-run: build
+# boots the simulator and installs the app without launching it (VS Code's debugger launches it)
+install: build
 	xcrun simctl boot '$(SIM)' 2>/dev/null || true
 	open $(DEVELOPER_DIR)/../Applications/DeviceHub.app   # Xcode's simulator window
 	xcrun simctl install '$(SIM)' $(APP)
+
+run: install
 	xcrun simctl launch --console-pty --terminate-running-process '$(SIM)' $(BUNDLE_ID)
 
 # copies examples/kra/*.kra into the installed app's Documents/ (run `make run` first)
