@@ -2,6 +2,9 @@ import SwiftUI
 import KraKit
 
 struct CanvasView: View {
+    @State private var layers: [Layer] = []
+    @State private var showingLayers = false
+
     let url: URL
     @State private var image: UIImage?
     @State private var message = "Loading…"
@@ -50,6 +53,14 @@ struct CanvasView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
+        .toolbar {
+            Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
+                .popover(isPresented: $showingLayers) {
+                    LayerList(layers: layers)
+                        .frame(minWidth: 320, minHeight: 400)
+                        .presentationCompactAdaptation(.popover)
+                }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .gesture(navigate)
         .task(id: url) { load() }
@@ -59,6 +70,7 @@ struct CanvasView: View {
         do {
             let kra = try KraArchive(url: url)
             image = UIImage(data: try kra.data(at: "mergedimage.png"))
+            layers = (try? kra.layers()) ?? []
         } catch {
             message = "Couldn't open: \(error)"
         }
