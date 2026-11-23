@@ -62,9 +62,11 @@ struct CanvasView: View {
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
-                    LayerList(layers: stack?.layers ?? [], selection: $selectedLayer)
-                        .frame(minWidth: 320, minHeight: 400)
-                        .presentationCompactAdaptation(.popover)
+                    if let stack = Binding($stack) {
+                        LayerList(layers: stack.layers, selection: $selectedLayer)
+                            .frame(minWidth: 360, minHeight: 400)
+                            .presentationCompactAdaptation(.popover)
+                    }
                 }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -96,7 +98,8 @@ struct CanvasView: View {
             },
             onBegin: {
                 strokeTarget = stack.paintTarget(for: selectedLayer)
-                strokeTarget?.begin(at: $0, brush: brush, erasing: erasing)
+                strokeTarget?.begin(at: $0, brush: brush, erasing: erasing,
+                                    alphaLocked: stack.alphaLocked(selectedLayer))
             },
             onExtend: { strokeTarget?.extend(to: $0) },
             onEnd: {
