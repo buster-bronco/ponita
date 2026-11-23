@@ -2,6 +2,7 @@ SIM ?= iPad mini (A20 Pro)
 APP := build/Build/Products/Debug-iphonesimulator/Krablet.app
 BUNDLE_ID := com.krablet.Krablet
 export DEVELOPER_DIR := /Applications/Xcode.app/Contents/Developer
+SHELL := /bin/bash
 
 .PHONY: gen build run seed test clean
 
@@ -9,8 +10,10 @@ gen:
 	xcodegen generate
 
 build: gen
+	@set -o pipefail; \
 	xcodebuild -scheme Krablet -destination 'platform=iOS Simulator,name=$(SIM)' \
-		-derivedDataPath build -quiet build
+		-derivedDataPath build -quiet build 2>&1 \
+		| grep -v -e '^Failed frontend command' -e 'swift-frontend '   # drop compiler invocation dumps
 	@echo "Build OK"
 
 run: build
