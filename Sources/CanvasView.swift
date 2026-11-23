@@ -3,6 +3,7 @@ import KraKit
 
 struct CanvasView: View {
     @State private var layers: [Layer] = []
+    @State private var selectedLayer: Layer.ID?
     @State private var showingLayers = false
 
     let url: URL
@@ -62,7 +63,7 @@ struct CanvasView: View {
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
-                    LayerList(layers: layers)
+                    LayerList(layers: layers, selection: $selectedLayer)
                         .frame(minWidth: 320, minHeight: 400)
                         .presentationCompactAdaptation(.popover)
                 }
@@ -107,6 +108,7 @@ struct CanvasView: View {
             }
             self.surface = surface
             layers = (try? kra.layers()) ?? []
+            selectedLayer = layers.selectedID
         } catch {
             message = "Couldn't open: \(error)"
         }

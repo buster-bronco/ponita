@@ -22,6 +22,19 @@ public struct Layer : Identifiable {
     public var visible: Bool
     public let kind: Kind
     public var opacity: UInt8
+    /// The layer that was active in Krita when the file was saved.
+    public var selected: Bool
     public var children: [Layer]?
 
+}
+
+extension [Layer] {
+    /// First selected layer in the tree, depth-first.
+    public var selectedID: Layer.ID? {
+        for layer in self {
+            if layer.selected { return layer.id }
+            if let id = layer.children?.selectedID { return id }
+        }
+        return nil
+    }
 }

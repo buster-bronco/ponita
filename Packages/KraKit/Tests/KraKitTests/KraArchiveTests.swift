@@ -51,7 +51,7 @@ private func makeKra(_ files: [String: String]) throws -> URL {
       <layer name="Top" nodetype="paintlayer" visible="1" opacity="255" uuid="{79178136-ee4c-4bcd-a18e-b106ff3e8620}"/>
       <layer name="Group" nodetype="grouplayer" visible="0" opacity="128" uuid="{a2e0026a-925c-4a01-9a9d-6a49ea6ec447}">
         <layers>
-          <layer name="Inner" nodetype="paintlayer" visible="1" opacity="255" uuid="{cef69649-ce68-475f-93ac-0246176ba51d}"/>
+          <layer name="Inner" nodetype="paintlayer" visible="1" opacity="255" selected="true" uuid="{cef69649-ce68-475f-93ac-0246176ba51d}"/>
         </layers>
       </layer>
     </layers></IMAGE></DOC>
@@ -69,4 +69,6 @@ private func makeKra(_ files: [String: String]) throws -> URL {
     #expect(layers[0].opacityFraction == 1.0)
     #expect(layers[1].opacityFraction == 128.0 / Double(Layer.maxOpacity))
     #expect(layers[1].children?.map(\.name) == ["Inner"])
+    #expect(layers[0].selected == false)
+    #expect(layers.selectedID == UUID(uuidString: "cef69649-ce68-475f-93ac-0246176ba51d"))
 }

@@ -3,19 +3,26 @@ import KraKit
 
 struct LayerList: View {
     let layers: [Layer]
+    @Binding var selection: Layer.ID?
 
     var body: some View {
         List(layers, children: \.children) { layer in
+            let isSelected = layer.id == selection
             HStack {
                 Label(layer.name, systemImage: layer.kind.symbol)
                 Spacer()
                 Text(
-                    layer.opacityFraction, 
+                    layer.opacityFraction,
                     format: .percent.precision(.fractionLength(0))
                 )
-
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
             }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .contentShape(Rectangle())
+            .onTapGesture { selection = layer.id }
+            .listRowBackground(isSelected ? Color.accentColor : nil)
         }
+        .tint(.primary)
     }
 }
 

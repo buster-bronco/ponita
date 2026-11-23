@@ -25,6 +25,7 @@ private func parseLayers(_ list: AEXMLElement) -> [Layer] {
             visible: parsedAttributes["visible"] == "1",
             kind: kind,
             opacity: opacity,
+            selected: parsedAttributes["selected"] == "true",
             children: kind == .group ? parseLayers(el["layers"]) : nil
         )
     }
