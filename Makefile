@@ -17,7 +17,7 @@ run: build
 	xcrun simctl boot '$(SIM)' 2>/dev/null || true
 	open $(DEVELOPER_DIR)/../Applications/DeviceHub.app   # Xcode's simulator window
 	xcrun simctl install '$(SIM)' $(APP)
-	xcrun simctl launch '$(SIM)' $(BUNDLE_ID)
+	xcrun simctl launch --console-pty --terminate-running-process '$(SIM)' $(BUNDLE_ID)
 
 # copies examples/kra/*.kra into the installed app's Documents/ (run `make run` first)
 seed:
