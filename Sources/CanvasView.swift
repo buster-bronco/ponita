@@ -2,17 +2,18 @@ import SwiftUI
 import KraKit
 
 struct CanvasView: View {
-    @State private var layers: [Layer] = []
     @State private var selectedLayer: Layer.ID?
     @State private var showingLayers = false
 
     let url: URL
-    @State private var surface: PaintSurface?
+    @State private var stack: LayerStack?
     @State private var message = "Loading…"
 
     // painting
     private let brush = Brush.mainStay
     @State private var erasing = false
+    /// The layer the current stroke is painting on; nil while not painting.
+    @State private var strokeTarget: PaintSurface?
     /// On-screen size of the canvas before zoom/rotate/pan.
     @State private var viewSize: CGSize = .zero
 
@@ -50,8 +51,8 @@ struct CanvasView: View {
 
     var body: some View {
         Group {
-            if let surface {
-                canvas(surface)
+            if let stack {
+                canvas(stack)
             } else {
                 Text(message)
             }
@@ -63,7 +64,7 @@ struct CanvasView: View {
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
-                    LayerList(layers: layers, selection: $selectedLayer)
+                    LayerList(layers: stack?.layers ?? [], selection: $selectedLayer)
                         .frame(minWidth: 320, minHeight: 400)
                         .presentationCompactAdaptation(.popover)
                 }
@@ -74,24 +75,31 @@ struct CanvasView: View {
         .task(id: url) { load() }
     }
 
-    private func canvas(_ surface: PaintSurface) -> some View {
+    private func canvas(_ stack: LayerStack) -> some View {
         ZStack {
             Checkerboard()
-            Image(decorative: surface.snapshot, scale: 1)
-                .resizable()
+            // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
+            LayerStackView(layers: stack.layers, stack: stack)
+                .compositingGroup()
         }
-        .aspectRatio(surface.size, contentMode: .fit)
+        .aspectRatio(stack.size, contentMode: .fit)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewSize = $0 }
         // Before the effects, so stroke points land in untransformed canvas space.
         .gesture(StrokeGesture(
             toPixels: { p in
                 guard viewSize.width > 0, viewSize.height > 0 else { return p }
-                return CGPoint(x: p.x * surface.size.width / viewSize.width,
-                               y: p.y * surface.size.height / viewSize.height)
+                return CGPoint(x: p.x * stack.size.width / viewSize.width,
+                               y: p.y * stack.size.height / viewSize.height)
             },
-            onBegin: { surface.begin(at: $0, brush: brush, erasing: erasing) },
-            onExtend: { surface.extend(to: $0) },
-            onEnd: { surface.end() }))
+            onBegin: {
+                strokeTarget = stack.paintTarget(for: selectedLayer)
+                strokeTarget?.begin(at: $0, brush: brush, erasing: erasing)
+            },
+            onExtend: { strokeTarget?.extend(to: $0) },
+            onEnd: {
+                strokeTarget?.end()
+                strokeTarget = nil
+            }))
         .rotationEffect(angle + liveAngle)
         .scaleEffect(zoom * liveZoom)
         .offset(x: pan.width + livePan.width, y: pan.height + livePan.height)
@@ -99,16 +107,9 @@ struct CanvasView: View {
 
     private func load() {
         do {
-            let kra = try KraArchive(url: url)
-            guard let image = UIImage(data: try kra.data(at: "mergedimage.png"))?.cgImage,
-                  let surface = PaintSurface(image: image)
-            else {
-                message = "Couldn't decode mergedimage.png"
-                return
-            }
-            self.surface = surface
-            layers = (try? kra.layers()) ?? []
-            selectedLayer = layers.selectedID
+            let stack = try LayerStack(KraArchive(url: url))
+            self.stack = stack
+            selectedLayer = stack.layers.selectedID
         } catch {
             message = "Couldn't open: \(error)"
         }

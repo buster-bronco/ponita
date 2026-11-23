@@ -71,4 +71,6 @@ private func makeKra(_ files: [String: String]) throws -> URL {
     #expect(layers[1].children?.map(\.name) == ["Inner"])
     #expect(layers[0].selected == false)
     #expect(layers.selectedID == UUID(uuidString: "cef69649-ce68-475f-93ac-0246176ba51d"))
+    // "Inner" sits in a hidden group, so only "Top" can be painted on.
+    #expect(layers.paintableIDs == [layers[0].id])
 }
