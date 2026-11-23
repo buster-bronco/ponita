@@ -1,6 +1,6 @@
-name: Krablet
+name: Ponita
 options:
-  bundleIdPrefix: com.krablet
+  bundleIdPrefix: com.ponita
   deploymentTarget:
     iOS: "18.0"
 
@@ -9,7 +9,7 @@ packages:
     path: Packages/KraKit
 
 targets:
-  Krablet:
+  Ponita:
     type: application
     platform: iOS
     sources: [Sources]
@@ -28,7 +28,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIFileSharingEnabled: true              # Documents/ shows in Files as On My iPad > Krablet
+        UIFileSharingEnabled: true              # Documents/ shows in Files as On My iPad > Ponita
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Krita Document

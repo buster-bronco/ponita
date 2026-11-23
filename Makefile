@@ -1,6 +1,6 @@
 SIM ?= iPad mini (A20 Pro)
-APP := build/Build/Products/Debug-iphonesimulator/Krablet.app
-BUNDLE_ID := com.krablet.Krablet
+APP := build/Build/Products/Debug-iphonesimulator/Ponita.app
+BUNDLE_ID := com.ponita.Ponita
 export DEVELOPER_DIR := /Applications/Xcode.app/Contents/Developer
 SHELL := /bin/bash
 
@@ -11,7 +11,7 @@ gen:
 
 build: gen
 	@set -o pipefail; \
-	xcodebuild -scheme Krablet -destination 'platform=iOS Simulator,name=$(SIM)' \
+	xcodebuild -scheme Ponita -destination 'platform=iOS Simulator,name=$(SIM)' \
 		-derivedDataPath build -quiet build 2>&1 \
 		| grep -v -e '^Failed frontend command' -e 'swift-frontend '   # drop compiler invocation dumps
 	@echo "Build OK"

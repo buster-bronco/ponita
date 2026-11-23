@@ -17,10 +17,10 @@ struct ContentView: View {
             .overlay {
                 if files.isEmpty {
                     ContentUnavailableView("No Files", systemImage: "doc",
-                        description: Text("Import a .kra, or add one in Files under On My iPad › Krablet."))
+                        description: Text("Import a .kra, or add one in Files under On My iPad › Ponita."))
                 }
             }
-            .navigationTitle("Krablet")
+            .navigationTitle("Ponita")
             .navigationDestination(for: URL.self) { CanvasView(url: $0) }
             .toolbar {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
