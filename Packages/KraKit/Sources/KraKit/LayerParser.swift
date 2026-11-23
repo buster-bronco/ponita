@@ -1,11 +1,30 @@
 import AEXML
 import Foundation
 
+/// The image described by maindoc.xml.
+public struct KraDocument {
+    /// Folder in the archive holding the layer data.
+    public let name: String
+    public let width: Int
+    public let height: Int
+    /// Top of stack first.
+    public let layers: [Layer]
+}
+
 extension KraArchive {
+    public func document() throws -> KraDocument {
+        let doc = try AEXMLDocument(xml: try data(at: "maindoc.xml"))
+        let image = doc.root["IMAGE"]
+        return KraDocument(
+            name: image.attributes["name"] ?? "",
+            width: image.attributes["width"].flatMap(Int.init) ?? 0,
+            height: image.attributes["height"].flatMap(Int.init) ?? 0,
+            layers: parseLayers(image["layers"]))
+    }
+
     /// Layer tree from maindoc.xml, top of stack first.
     public func layers() throws -> [Layer] {
-        let doc = try AEXMLDocument(xml: try data(at: "maindoc.xml"))
-        return parseLayers(doc.root["IMAGE"]["layers"])
+        try document().layers
     }
 }
 
@@ -26,6 +45,14 @@ private func parseLayers(_ list: AEXMLElement) -> [Layer] {
             kind: kind,
             opacity: opacity,
             selected: parsedAttributes["selected"] == "true",
+            locked: parsedAttributes["locked"] == "1",
+            compositeOp: parsedAttributes["compositeop"] ?? "normal",
+            // One flag per channel with alpha last; Inherit Alpha switches alpha off.
+            inheritsAlpha: parsedAttributes["channelflags"].map { $0.count == 4 && $0.last == "0" } ?? false,
+            passThrough: parsedAttributes["passthrough"] == "1",
+            filename: parsedAttributes["filename"] ?? "",
+            x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
+            y: parsedAttributes["y"].flatMap(Int.init) ?? 0,
             children: kind == .group ? parseLayers(el["layers"]) : nil
         )
     }

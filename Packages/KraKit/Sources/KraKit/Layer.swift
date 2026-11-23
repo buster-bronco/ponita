@@ -24,6 +24,18 @@ public struct Layer : Identifiable {
     public var opacity: UInt8
     /// The layer that was active in Krita when the file was saved.
     public var selected: Bool
+    public var locked: Bool
+    /// Kra composite op id, e.g. "normal", "multiply".
+    public var compositeOp: String
+    /// Inherit Alpha: the layer only shows where the layers beneath it. clipping mask
+    public var inheritsAlpha: Bool
+    /// Groups only: blend children straight into what's below instead of as one image.
+    public var passThrough: Bool
+    /// Entry name under `<image>/layers/` holding this layer's data.
+    public let filename: String
+    /// Offset of the layer's pixel data from the image origin.
+    public var x: Int
+    public var y: Int
     public var children: [Layer]?
 
 }
@@ -36,5 +48,16 @@ extension [Layer] {
             if let id = layer.children?.selectedID { return id }
         }
         return nil
+    }
+
+    /// Layers Krita lets you paint on: paint layers that are visible and unlocked,
+    /// with every enclosing group visible and unlocked too.
+    public var paintableIDs: Set<Layer.ID> {
+        var ids: Set<Layer.ID> = []
+        for layer in self where layer.visible && !layer.locked {
+            if layer.kind == .paint { ids.insert(layer.id) }
+            if let children = layer.children { ids.formUnion(children.paintableIDs) }
+        }
+        return ids
     }
 }
