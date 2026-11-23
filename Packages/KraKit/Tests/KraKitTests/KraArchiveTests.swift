@@ -66,5 +66,7 @@ private func makeKra(_ files: [String: String]) throws -> URL {
     #expect(layers[1].kind == .group)
     #expect(layers[1].visible == false)
     #expect(layers[1].opacity == 128)
+    #expect(layers[0].opacityFraction == 1.0)
+    #expect(layers[1].opacityFraction == 128.0 / Double(Layer.maxOpacity))
     #expect(layers[1].children?.map(\.name) == ["Inner"])
 }

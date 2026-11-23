@@ -1,6 +1,8 @@
 import Foundation
 
 public struct Layer : Identifiable {
+    public static let maxOpacity: UInt8 = .max
+
     public enum Kind : String {
         case paint = "paintlayer"
         case group = "grouplayer"
@@ -9,6 +11,10 @@ public struct Layer : Identifiable {
         case clone = "clonelayer"
         case file = "filelayer"
         case shape = "shapelayer"
+    }
+
+    public var opacityFraction: Double {
+        Double(opacity) / Double(Self.maxOpacity)
     }
 
     public let id: UUID
