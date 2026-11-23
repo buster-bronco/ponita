@@ -5,7 +5,7 @@ struct CanvasView: View {
     @State private var selectedLayer: Layer.ID?
     @State private var showingLayers = false
 
-    let url: URL
+    let url: URL // currently open file
     @State private var stack: LayerStack?
     @State private var message = "Loading…"
 
@@ -17,36 +17,27 @@ struct CanvasView: View {
     /// On-screen size of the canvas before zoom/rotate/pan.
     @State private var viewSize: CGSize = .zero
 
-    // committed
-    @State private var zoom: CGFloat = 1.0
-    @State private var angle: Angle = .zero
-    @State private var pan: CGSize = .zero
+    // navigation
+    @State private var transform = ViewTransform()
+    /// Size of the area the canvas is centered in.
+    @State private var containerSize: CGSize = .zero
 
-    // in flight
-    @GestureState private var liveZoom: CGFloat = 1.0
-    @GestureState private var liveAngle: Angle = .zero
-    @State private var livePan: CGSize = .zero
+    let minSize: CGFloat = 0.25
 
-    /// Pinch and rotate. Panning is `FingerPanGesture`, which ignores the pencil.
-    private var navigate: some Gesture {
-        let pinch = MagnifyGesture()
-            .updating($liveZoom) { v, state, _ in state = v.magnification }
-            .onEnded { zoom *= $0.magnification }
-        let rotate = RotateGesture()
-            .updating($liveAngle) { v, state, _ in state = v.rotation }
-            .onEnded { angle += $0.rotation }
-
-        return pinch.simultaneously(with: rotate)
+    /// Fit size × minSize up to one image pixel spanning ~32 points.
+    private var zoomLimits: ClosedRange<CGFloat> {
+        guard let stack, viewSize.width > 0 else { return minSize...32 }
+        return minSize...max(1, 32 * stack.size.width / viewSize.width)
     }
 
-    private var fingerPan: FingerPanGesture {
-        FingerPanGesture(
-            onChange: { livePan = $0 },
-            onEnd: {
-                pan.width += $0.width
-                pan.height += $0.height
-                livePan = .zero
-            })
+    /// A point in the container's local space, relative to its center.
+    private func fromCenter(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: p.x - containerSize.width / 2, y: p.y - containerSize.height / 2)
+    }
+
+    private func navigate(_ change: (inout ViewTransform) -> Void) {
+        change(&transform)
+        transform.clamp(canvas: viewSize, view: containerSize)
     }
 
     var body: some View {
@@ -58,9 +49,16 @@ struct CanvasView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            containerSize = $0
+            navigate { _ in }
+        }
         .contentShape(Rectangle())
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .toolbar {
+            Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
+                withAnimation(.snappy) { transform = ViewTransform() }
+            }
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
@@ -70,8 +68,13 @@ struct CanvasView: View {
                 }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .gesture(fingerPan)
-        .simultaneousGesture(navigate)
+        .gesture(FingerPanGesture { d in navigate { $0.pan(by: d) } })
+        .gesture(FingerPinchGesture { factor, at in
+            navigate { $0.zoom(by: factor, about: fromCenter(at), limits: zoomLimits) }
+        })
+        .gesture(FingerRotateGesture { delta, at in
+            navigate { $0.rotate(by: delta, about: fromCenter(at)) }
+        })
         .task(id: url) { load() }
     }
 
@@ -100,9 +103,9 @@ struct CanvasView: View {
                 strokeTarget?.end()
                 strokeTarget = nil
             }))
-        .rotationEffect(angle + liveAngle)
-        .scaleEffect(zoom * liveZoom)
-        .offset(x: pan.width + livePan.width, y: pan.height + livePan.height)
+        .rotationEffect(transform.angle)
+        .scaleEffect(transform.zoom)
+        .offset(transform.pan)
     }
 
     private func load() {

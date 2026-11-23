@@ -113,19 +113,32 @@ struct StrokeGesture: UIGestureRecognizerRepresentable {
     }
 }
 
-/// One-finger pan that ignores the pencil, so drawing never moves the canvas.
+// Navigation gestures report incremental changes (each callback is the change since the
+// last one) so pan, pinch and rotate can all apply straight to one `ViewTransform`.
+// Fingers only: the pencil never navigates.
+
+private let fingerTouches = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+
+/// Lets the navigation gestures run together.
+final class SimultaneousDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
+/// Finger pan; reports the movement since the last report.
 /// In the Simulator it needs two touches (Shift-Option-drag) so mouse drags can draw.
 struct FingerPanGesture: UIGestureRecognizerRepresentable {
     var onChange: (CGSize) -> Void
-    var onEnd: (CGSize) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator()
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> SimultaneousDelegate {
+        SimultaneousDelegate()
     }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()
-        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pan.allowedTouchTypes = fingerTouches
         #if targetEnvironment(simulator)
         pan.minimumNumberOfTouches = 2
         #endif
@@ -134,25 +147,57 @@ struct FingerPanGesture: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        let t = context.converter.translation(in: .global) ?? .zero
-        let translation = CGSize(width: t.x, height: t.y)
-        switch recognizer.state {
-        case .began, .changed:
-            onChange(translation)
-        case .ended:
-            onEnd(translation)
-        case .cancelled, .failed:
-            onChange(.zero)
-        default:
-            break
-        }
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        let t = recognizer.translation(in: nil)
+        recognizer.setTranslation(.zero, in: nil)
+        onChange(CGSize(width: t.x, height: t.y))
+    }
+}
+
+/// Finger pinch; reports the scale factor since the last report and the
+/// fingers' centroid in the attached view's local space.
+struct FingerPinchGesture: UIGestureRecognizerRepresentable {
+    var onChange: (_ factor: CGFloat, _ location: CGPoint) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> SimultaneousDelegate {
+        SimultaneousDelegate()
     }
 
-    /// Lets panning run alongside pinch and rotate.
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            true
-        }
+    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
+        let pinch = UIPinchGestureRecognizer()
+        pinch.allowedTouchTypes = fingerTouches
+        pinch.delegate = context.coordinator
+        return pinch
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        let factor = recognizer.scale
+        recognizer.scale = 1
+        onChange(factor, context.converter.location(in: .local))
+    }
+}
+
+/// Finger rotation; reports the rotation since the last report (clockwise positive)
+/// and the fingers' centroid in the attached view's local space.
+struct FingerRotateGesture: UIGestureRecognizerRepresentable {
+    var onChange: (_ delta: Angle, _ location: CGPoint) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> SimultaneousDelegate {
+        SimultaneousDelegate()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIRotationGestureRecognizer {
+        let rotate = UIRotationGestureRecognizer()
+        rotate.allowedTouchTypes = fingerTouches
+        rotate.delegate = context.coordinator
+        return rotate
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIRotationGestureRecognizer, context: Context) {
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        let delta = recognizer.rotation
+        recognizer.rotation = 0
+        onChange(.radians(delta), context.converter.location(in: .local))
     }
 }
