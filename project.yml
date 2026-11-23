@@ -28,3 +28,16 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true              # Documents/ shows in Files as On My iPad > Krablet
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Krita Document
+            LSHandlerRank: Default
+            LSItemContentTypes: [org.krita.kra]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.krita.kra
+            UTTypeDescription: Krita Document
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [kra]
+              public.mime-type: [application/x-krita]

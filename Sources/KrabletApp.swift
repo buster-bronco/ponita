@@ -8,12 +8,3 @@ struct KrabletApp: App {
         }
     }
 }
-
-struct ContentView: View {
-    var body: some View {
-        Text("Hello, Krablet!")
-            .padding()
-    }
-}
-
-
