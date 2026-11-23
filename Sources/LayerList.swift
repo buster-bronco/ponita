@@ -15,12 +15,15 @@ struct LayerList: View {
                     layer.opacityFraction,
                     format: .percent.precision(.fractionLength(0))
                 )
-                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                // secondary gray is too faint on the selection gray
+                .foregroundStyle(isSelected ? .primary : .secondary)
             }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .foregroundStyle(.primary)
+            .fontWeight(isSelected ? .bold : nil)
             .contentShape(Rectangle())
             .onTapGesture { selection = layer.id }
-            .listRowBackground(isSelected ? Color.accentColor : nil)
+            // neutral gray so the highlight never competes with layer color labels
+            .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
         }
         .tint(.primary)
     }
