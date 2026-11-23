@@ -1,0 +1,32 @@
+SIM ?= iPad mini (A20 Pro)
+APP := build/Build/Products/Debug-iphonesimulator/Krablet.app
+BUNDLE_ID := com.krablet.Krablet
+export DEVELOPER_DIR := /Applications/Xcode.app/Contents/Developer
+
+.PHONY: gen build run seed test clean
+
+gen:
+	xcodegen generate
+
+build: gen
+	xcodebuild -scheme Krablet -destination 'platform=iOS Simulator,name=$(SIM)' \
+		-derivedDataPath build -quiet build
+	@echo "Build OK"
+
+run: build
+	xcrun simctl boot '$(SIM)' 2>/dev/null || true
+	open $(DEVELOPER_DIR)/../Applications/DeviceHub.app   # Xcode's simulator window
+	xcrun simctl install '$(SIM)' $(APP)
+	xcrun simctl launch '$(SIM)' $(BUNDLE_ID)
+
+# copies examples/*.kra into the installed app's Documents/ (run `make run` first)
+seed:
+	xcrun simctl boot '$(SIM)' 2>/dev/null || true
+	@docs="$$(xcrun simctl get_app_container '$(SIM)' $(BUNDLE_ID) data)/Documents" && \
+		mkdir -p "$$docs" && cp examples/*.kra "$$docs/" && echo "Seeded $$docs"
+
+test:
+	cd Packages/KraKit && swift test
+
+clean:
+	rm -rf build
