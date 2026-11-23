@@ -23,9 +23,12 @@ struct Curve: Sendable {
 
 /// A round brush tip. Has no erase flag: erasing is a stroke-time mode,
 /// so any brush can erase with its own shape.
-struct Brush: Sendable {
+struct Brush: Sendable, Identifiable {
     enum Edge: Sendable { case hard, soft }
 
+    /// Preset name; unique among presets, so it doubles as the id.
+    let name: String
+    var id: String { name }
     /// Diameter in image pixels at full pressure.
     var diameter: CGFloat
     /// Distance between dabs as a fraction of the current diameter.
@@ -38,6 +41,7 @@ struct Brush: Sendable {
     /// Loosely modelled on MainStay from Essential_Brushes.bundle:
     /// gauss circle, 40px, spacing 0.2, pressure on size and opacity.
     static let mainStay = Brush(
+        name: "MainStay",
         diameter: 40,
         spacing: 0.2,
         edge: .soft,
@@ -55,4 +59,7 @@ struct Brush: Sendable {
         ]),
         color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     )
+
+    /// Brushes offered in the picker.
+    static let presets: [Brush] = [.mainStay]
 }

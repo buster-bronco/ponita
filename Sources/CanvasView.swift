@@ -10,7 +10,8 @@ struct CanvasView: View {
     @State private var message = "Loading…"
 
     // painting
-    private let brush = Brush.mainStay
+    @State private var brush = Brush.mainStay
+    @State private var showingBrushes = false
     @State private var erasing = false
     /// The layer the current stroke is painting on; nil while not painting.
     @State private var strokeTarget: PaintSurface?
@@ -59,6 +60,12 @@ struct CanvasView: View {
             Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
                 withAnimation(.snappy) { transform = ViewTransform() }
             }
+            Button("Brush", systemImage: "paintbrush.pointed") { showingBrushes.toggle() }
+                .popover(isPresented: $showingBrushes) {
+                    BrushList(brushes: Brush.presets, selection: $brush)
+                        .frame(minWidth: 280, minHeight: 200)
+                        .presentationCompactAdaptation(.popover)
+                }
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
