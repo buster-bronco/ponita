@@ -39,6 +39,7 @@ buildServer.json
 *.p12
 *.mobileprovision
 .env
+local.mk
 
 # --- Miscellaneous ---
 examples/
