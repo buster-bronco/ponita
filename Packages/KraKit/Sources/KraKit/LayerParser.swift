@@ -49,6 +49,9 @@ private func parseLayers(_ list: AEXMLElement) -> [Layer] {
             compositeOp: parsedAttributes["compositeop"] ?? "normal",
             // One flag per channel with alpha last; Inherit Alpha switches alpha off.
             inheritsAlpha: parsedAttributes["channelflags"].map { $0.count == 4 && $0.last == "0" } ?? false,
+            // Same layout; Alpha Lock stops painting on the alpha channel.
+            alphaLocked: kind == .paint
+                && (parsedAttributes["channellockflags"].map { $0.count == 4 && $0.last == "0" } ?? false),
             passThrough: parsedAttributes["passthrough"] == "1",
             filename: parsedAttributes["filename"] ?? "",
             x: parsedAttributes["x"].flatMap(Int.init) ?? 0,

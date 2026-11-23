@@ -22,6 +22,8 @@ final class PaintSurface {
     private struct Stroke {
         let brush: Brush
         let erasing: Bool
+        /// Only recolour pixels that are already there, keeping their alpha.
+        let alphaLocked: Bool
         let gradient: CGGradient
         /// How many dabs' worth of coverage stack up on the stroke's centre line.
         let overlap: CGFloat
@@ -53,11 +55,14 @@ final class PaintSurface {
 
     // MARK: Stroke API
 
-    func begin(at sample: StrokeSample, brush: Brush, erasing: Bool) {
-        guard let gradient = Self.softGradient(color: brush.color, in: context.colorSpace)
+    func begin(at sample: StrokeSample, brush: Brush, erasing: Bool, alphaLocked: Bool = false) {
+        // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
+        guard !(erasing && alphaLocked),
+              let gradient = Self.softGradient(color: brush.color, in: context.colorSpace)
         else { return }
 
-        var stroke = Stroke(brush: brush, erasing: erasing, gradient: gradient,
+        var stroke = Stroke(brush: brush, erasing: erasing, alphaLocked: alphaLocked,
+                            gradient: gradient,
                             overlap: Self.overlap(of: brush),
                             last: sample, untilNextDab: 0)
         stamp(sample, stroke: stroke)
@@ -121,7 +126,9 @@ final class PaintSurface {
 
         context.saveGState()
         defer { context.restoreGState() }
-        context.setBlendMode(stroke.erasing ? .destinationOut : .normal)
+        // Source-atop keeps the destination's alpha exactly and only tints what's there.
+        context.setBlendMode(stroke.erasing ? .destinationOut
+                             : stroke.alphaLocked ? .sourceAtop : .normal)
         context.setAlpha(alpha)
 
         let center = sample.point

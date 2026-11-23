@@ -48,10 +48,10 @@ private func makeKra(_ files: [String: String]) throws -> URL {
 @Test func parsesLayerTree() throws {
     let xml = """
     <DOC><IMAGE><layers>
-      <layer name="Top" nodetype="paintlayer" visible="1" opacity="255" uuid="{79178136-ee4c-4bcd-a18e-b106ff3e8620}"/>
+      <layer name="Top" nodetype="paintlayer" visible="1" opacity="255" channellockflags="1110" uuid="{79178136-ee4c-4bcd-a18e-b106ff3e8620}"/>
       <layer name="Group" nodetype="grouplayer" visible="0" opacity="128" uuid="{a2e0026a-925c-4a01-9a9d-6a49ea6ec447}">
         <layers>
-          <layer name="Inner" nodetype="paintlayer" visible="1" opacity="255" selected="true" uuid="{cef69649-ce68-475f-93ac-0246176ba51d}"/>
+          <layer name="Inner" nodetype="paintlayer" visible="1" opacity="255" selected="true" locked="1" channellockflags="1111" uuid="{cef69649-ce68-475f-93ac-0246176ba51d}"/>
         </layers>
       </layer>
     </layers></IMAGE></DOC>
@@ -71,6 +71,12 @@ private func makeKra(_ files: [String: String]) throws -> URL {
     #expect(layers[1].children?.map(\.name) == ["Inner"])
     #expect(layers[0].selected == false)
     #expect(layers.selectedID == UUID(uuidString: "cef69649-ce68-475f-93ac-0246176ba51d"))
+    #expect(layers[0].alphaLocked == true)
+    #expect(layers[0].locked == false)
+    let inner = try #require(layers[1].children?.first)
+    #expect(inner.alphaLocked == false)
+    #expect(inner.locked == true)
+    #expect(layers.layer(id: inner.id)?.name == "Inner")
     // "Inner" sits in a hidden group, so only "Top" can be painted on.
     #expect(layers.paintableIDs == [layers[0].id])
 }

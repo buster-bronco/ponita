@@ -5,7 +5,7 @@ import KraKit
 @MainActor
 struct LayerStack {
     let size: CGSize
-    let layers: [Layer]
+    var layers: [Layer]
     /// Pixels of each paint layer that could be decoded.
     let surfaces: [Layer.ID: PaintSurface]
     /// Colour of each fill layer.
@@ -45,6 +45,11 @@ struct LayerStack {
     func paintTarget(for id: Layer.ID?) -> PaintSurface? {
         guard let id, layers.paintableIDs.contains(id) else { return nil }
         return surfaces[id]
+    }
+
+    /// Whether strokes on layer `id` must keep its existing transparency.
+    func alphaLocked(_ id: Layer.ID?) -> Bool {
+        id.flatMap { layers.layer(id: $0) }?.alphaLocked ?? false
     }
 }
 

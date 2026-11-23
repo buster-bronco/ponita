@@ -29,6 +29,8 @@ public struct Layer : Identifiable {
     public var compositeOp: String
     /// Inherit Alpha: the layer only shows where the layers beneath it. clipping mask
     public var inheritsAlpha: Bool
+    /// Alpha Lock: painting changes colour only, keeping existing transparency. Paint layers only.
+    public var alphaLocked: Bool
     /// Groups only: blend children straight into what's below instead of as one image.
     public var passThrough: Bool
     /// Entry name under `<image>/layers/` holding this layer's data.
@@ -46,6 +48,15 @@ extension [Layer] {
         for layer in self {
             if layer.selected { return layer.id }
             if let id = layer.children?.selectedID { return id }
+        }
+        return nil
+    }
+
+    /// The layer with `id` anywhere in the tree.
+    public func layer(id: Layer.ID) -> Layer? {
+        for layer in self {
+            if layer.id == id { return layer }
+            if let found = layer.children?.layer(id: id) { return found }
         }
         return nil
     }
