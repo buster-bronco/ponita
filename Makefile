@@ -19,11 +19,11 @@ run: build
 	xcrun simctl install '$(SIM)' $(APP)
 	xcrun simctl launch '$(SIM)' $(BUNDLE_ID)
 
-# copies examples/*.kra into the installed app's Documents/ (run `make run` first)
+# copies examples/kra/*.kra into the installed app's Documents/ (run `make run` first)
 seed:
 	xcrun simctl boot '$(SIM)' 2>/dev/null || true
 	@docs="$$(xcrun simctl get_app_container '$(SIM)' $(BUNDLE_ID) data)/Documents" && \
-		mkdir -p "$$docs" && cp examples/*.kra "$$docs/" && echo "Seeded $$docs"
+		mkdir -p "$$docs" && cp examples/kra/*.kra "$$docs/" && echo "Seeded $$docs"
 
 test:
 	cd Packages/KraKit && swift test
