@@ -12,11 +12,12 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/weichsel/ZIPFoundation", from: "0.9.19"),
+        .package(url: "https://github.com/tadija/AEXML", from: "4.7.4"),
     ],
     targets: [
         .target(
             name: "KraKit",
-            dependencies: ["ZIPFoundation"],
+            dependencies: ["ZIPFoundation", "AEXML"],
             swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
         .testTarget(

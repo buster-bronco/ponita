@@ -1,6 +1,15 @@
 {
-  "originHash" : "28443cd5487664742880fc004a68bcbeca679dc3485ebed87f2894425b116977",
+  "originHash" : "07210bdede9ea2dde5582d625da20e7ab5584f5855709d5027d0f2bf16797526",
   "pins" : [
+    {
+      "identity" : "aexml",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tadija/AEXML",
+      "state" : {
+        "revision" : "d2083adcf4d1383c858f5d3d0f24256459d3f59a",
+        "version" : "4.7.4"
+      }
+    },
     {
       "identity" : "zipfoundation",
       "kind" : "remoteSourceControl",
