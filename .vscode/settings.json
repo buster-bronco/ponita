@@ -1,0 +1,5 @@
+{
+  // Packages/KraKit isn't at the workspace root, so the Swift extension has to look for it.
+  // Without this, SourceKit has no build settings for KraKit files ("Loading the standard library failed").
+  "swift.searchSubfoldersForPackages": true
+}
