@@ -5,9 +5,8 @@ options:
     iOS: "18.0"
 
 packages:
-  ZIPFoundation:                      # a .kra file is a ZIP archive
-    url: https://github.com/weichsel/ZIPFoundation
-    from: 0.9.19
+  KraKit:                             # local package
+    path: Packages/KraKit
 
 targets:
   Krablet:
@@ -15,7 +14,7 @@ targets:
     platform: iOS
     sources: [Sources]
     dependencies:
-      - package: ZIPFoundation
+      - package: KraKit
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad
@@ -24,3 +23,8 @@ targets:
       path: Sources/Info.plist        
       properties:
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations~ipad:  # iPad requires all four
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
