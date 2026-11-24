@@ -40,7 +40,9 @@ struct LayerList: View {
             // the row's usual insets, applied by hand so the tint below can fill the cell
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            // minWidth pins the cell width even when the panel's content is wider, so header and
+            // panel backgrounds line up at any depth
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 guard isSelected else { return }
                 if row.isPanel { panelHeight = height } else { headerHeight = height }

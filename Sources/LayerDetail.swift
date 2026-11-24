@@ -117,7 +117,9 @@ private struct ColorLabelPicker: View {
                     selection = label
                 } label: {
                     swatch(label)
-                        .frame(width: 24, height: 24)
+                        // shrinks when deep group nesting leaves too little width
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 24, maxHeight: 24)
                         .padding(3)
                         .overlay {
                             if label == selection { Circle().strokeBorder(.primary, lineWidth: 2) }
