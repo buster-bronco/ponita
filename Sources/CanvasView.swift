@@ -30,6 +30,11 @@ struct CanvasView: View {
     /// a stroke or lasso is underway
     private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty }
 
+    // transforming
+    @State private var transforming: TransformSession?
+    @AppStorage("transformLockWidth") private var lockWidth = false
+    @AppStorage("transformLockHeight") private var lockHeight = false
+
     /// On-screen size of the canvas before zoom/rotate/pan.
     @State private var viewSize: CGSize = .zero
 
@@ -39,6 +44,12 @@ struct CanvasView: View {
     @State private var containerSize: CGSize = .zero
 
     let minSize: CGFloat = 0.25
+
+    /// image pixels per screen point at the current zoom
+    private var pixelsPerPoint: CGFloat {
+        guard let document, viewSize.width > 0 else { return 1 }
+        return document.stack.size.width / (viewSize.width * transform.zoom)
+    }
 
     /// Fit size × minSize up to one image pixel spanning ~32 points.
     private var zoomLimits: ClosedRange<CGFloat> {
@@ -73,10 +84,24 @@ struct CanvasView: View {
         // an overlay, so showing it doesn't resize the container and move the canvas
         .overlay(alignment: .bottom) {
             if let document, tool == .marquee {
-                MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
-                               canCut: document.stack.paintTarget(for: document.selection) != nil,
-                               deselect: { document.select(nil) },
-                               cut: { cutToNewLayer(document) })
+                Group {
+                    if let surface = transforming?.surface {
+                        TransformOptions(
+                            lockWidth: $lockWidth, lockHeight: $lockHeight,
+                            flipX: Binding(get: { surface.floating?.box.flipX ?? false },
+                                           set: { surface.floating?.box.flipX = $0 }),
+                            flipY: Binding(get: { surface.floating?.box.flipY ?? false },
+                                           set: { surface.floating?.box.flipY = $0 }),
+                            cancel: cancelTransform,
+                            apply: { applyTransform(document) })
+                    } else {
+                        MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
+                                       canLift: document.stack.paintTarget(for: document.selection) != nil,
+                                       deselect: { document.select(nil) },
+                                       cut: { cutToNewLayer(document) },
+                                       transform: { beginTransform(document) })
+                    }
+                }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule())
@@ -90,11 +115,11 @@ struct CanvasView: View {
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
-                    .disabled(!document.canUndo || drawing)
+                    .disabled(!document.canUndo || drawing || transforming != nil)
                     .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
                 Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!document.canRedo || drawing)
+                    .disabled(!document.canRedo || drawing || transforming != nil)
                     .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
             }
             Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
@@ -135,6 +160,11 @@ struct CanvasView: View {
             navigate { $0.rotate(by: delta, about: fromCenter(at)) }
         })
         .task(id: url) { load() }
+        // anything that moves on from the transform applies it, as Krita's tool switch does
+        .onChange(of: tool) { if let document { applyTransform(document) } }
+        .onChange(of: document?.selection) { if let document { applyTransform(document) } }
+        .onChange(of: showingLayers) { if showingLayers, let document { applyTransform(document) } }
+        .onDisappear { if let document { applyTransform(document) } }
     }
 
     private func canvas(_ document: Document) -> some View {
@@ -144,7 +174,13 @@ struct CanvasView: View {
             // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
             LayerStackView(layers: stack.layers, stack: stack)
                 .compositingGroup()
-            if document.selectionArea != nil || !lasso.isEmpty {
+            if let session = transforming {
+                SelectionOutline(area: session.movedArea, lasso: [],
+                                 imageSize: stack.size, zoom: transform.zoom)
+                if let box = session.surface.floating?.box {
+                    TransformOverlay(box: box, imageSize: stack.size, zoom: transform.zoom)
+                }
+            } else if document.selectionArea != nil || !lasso.isEmpty {
                 SelectionOutline(area: document.selectionArea, lasso: lasso,
                                  imageSize: stack.size, zoom: transform.zoom)
             }
@@ -159,6 +195,14 @@ struct CanvasView: View {
                                y: p.y * stack.size.height / viewSize.height)
             },
             onBegin: { sample in
+                if let session = transforming {
+                    // touches outside the box do nothing
+                    transforming?.drag = session.surface.floating.flatMap { floating in
+                        floating.box.handle(at: sample.point, tolerance: 22 * pixelsPerPoint)
+                            .map { ($0, floating.box, sample.point) }
+                    }
+                    return
+                }
                 switch tool {
                 case .brush:
                     strokeTarget = document.stack.paintTarget(for: document.selection)
@@ -171,12 +215,18 @@ struct CanvasView: View {
             },
             onExtend: { samples in
                 strokeTarget?.extend(to: samples)
-                guard !lasso.isEmpty, viewSize.width > 0 else { return }
+                if let session = transforming, let drag = session.drag, let point = samples.last?.point {
+                    // from the box at touch-down, so a side held at its limit stays under the finger
+                    var box = drag.start
+                    box.drag(drag.handle, by: CGSize(width: point.x - drag.from.x, height: point.y - drag.from.y),
+                             lockWidth: lockWidth, lockHeight: lockHeight)
+                    session.surface.floating?.box = box
+                }
+                guard !lasso.isEmpty else { return }
                 // about a screen point apart, so the path stays light at any zoom
-                let spacing = stack.size.width / (viewSize.width * transform.zoom)
                 for sample in samples {
                     guard let last = lasso.last,
-                          hypot(sample.point.x - last.x, sample.point.y - last.y) >= spacing else { continue }
+                          hypot(sample.point.x - last.x, sample.point.y - last.y) >= pixelsPerPoint else { continue }
                     lasso.append(sample.point)
                 }
             },
@@ -186,6 +236,7 @@ struct CanvasView: View {
                     document.record(PixelEdit(name: "Brush Stroke", surface: surface, tile: tile))
                 }
                 strokeTarget = nil
+                transforming?.drag = nil
                 if !lasso.isEmpty {
                     document.select(selectionMode.apply(lasso, to: document.selectionArea))
                     lasso = []
@@ -203,10 +254,52 @@ struct CanvasView: View {
         document.editPixels("Cut to New Layer") {
             guard let (image, rect, before) = source.lift(area) else { return [] }
             let id = document.stack.add(.paint, above: document.selection)
-            document.stack.surfaces[id]?.place(image, in: rect)
+            document.stack.surfaces[id]?.place(image, in: TransformBox(rect: rect))
             document.selection = id
             return [PixelEdit(name: "Cut to New Layer", surface: source, tile: before)]
         }
+    }
+
+    /// lifts the selected area's pixels to float in a transform box over their layer
+    private func beginTransform(_ document: Document) {
+        guard let area = document.selectionArea,
+              let surface = document.stack.paintTarget(for: document.selection) else { return }
+        let start = surface.snapshot
+        guard let (image, rect, before) = surface.lift(area) else { return }
+        surface.floating = PaintSurface.Floating(image: image, box: TransformBox(rect: rect))
+        transforming = TransformSession(surface: surface, original: rect, start: start,
+                                        before: before, area: area)
+    }
+
+    /// drops the floating pixels where they were lifted from, leaving no undo step
+    private func cancelTransform() {
+        guard let session = transforming else { return }
+        transforming = nil
+        session.surface.floating = nil
+        var before = session.before
+        session.surface.swap(&before)
+    }
+
+    /// draws the floating pixels into their box and moves the selection area with them, as one undo step
+    private func applyTransform(_ document: Document) {
+        guard let session = transforming, let floating = session.surface.floating else { return }
+        guard floating.box != TransformBox(rect: session.original), let area = session.movedArea else {
+            cancelTransform()
+            return
+        }
+        transforming = nil
+        let surface = session.surface
+        surface.floating = nil
+        surface.place(floating.image, in: floating.box)
+        let rect = session.original.union(floating.box.rect).integral
+            .intersection(CGRect(origin: .zero, size: surface.size))
+        var commands: [any Command] = []
+        if let tile = surface.tile(from: session.start, in: rect) {
+            commands.append(PixelEdit(name: "Transform", surface: surface, tile: tile))
+        }
+        commands.append(SelectionEdit(before: session.area, after: area))
+        document.record(CommandGroup(name: "Transform", commands: commands))
+        document.selectionArea = area
     }
 
     private func load() {

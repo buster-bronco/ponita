@@ -201,8 +201,24 @@ private struct SurfaceImage: View {
     let surface: PaintSurface
 
     var body: some View {
-        Image(decorative: surface.snapshot, scale: 1)
-            .resizable()
+        if let floating = surface.floating {
+            // one image, so the layer's opacity and blend treat the floating pixels as its own
+            Canvas { context, size in
+                context.draw(Image(decorative: surface.snapshot, scale: 1),
+                             in: CGRect(origin: .zero, size: size))
+                let rect = floating.box.rect.applying(
+                    CGAffineTransform(scaleX: size.width / surface.size.width,
+                                      y: size.height / surface.size.height))
+                context.translateBy(x: rect.midX, y: rect.midY)
+                context.scaleBy(x: floating.box.flipX ? -1 : 1, y: floating.box.flipY ? -1 : 1)
+                context.draw(Image(decorative: floating.image, scale: 1),
+                             in: CGRect(x: -rect.width / 2, y: -rect.height / 2,
+                                        width: rect.width, height: rect.height))
+            }
+        } else {
+            Image(decorative: surface.snapshot, scale: 1)
+                .resizable()
+        }
     }
 }
 

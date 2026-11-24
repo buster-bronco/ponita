@@ -22,6 +22,13 @@ final class PaintSurface {
     /// What the view displays; refreshed after each batch of dabs.
     private(set) var snapshot: CGImage
     let size: CGSize
+    /// lifted pixels shown over the surface while they're being transformed
+    var floating: Floating?
+
+    struct Floating {
+        let image: CGImage
+        var box: TransformBox
+    }
 
     @ObservationIgnored private let context: CGContext
     @ObservationIgnored private var stroke: Stroke?
@@ -148,20 +155,22 @@ final class PaintSurface {
         return (image, rect, before)
     }
 
-    /// draws `image` over the surface, scaled to fill `rect`
-    func place(_ image: CGImage, in rect: CGRect) {
+    /// draws `image` over the surface, scaled and flipped into `box`
+    func place(_ image: CGImage, in box: TransformBox) {
+        let rect = box.rect
         context.saveGState()
         defer { context.restoreGState() }
-        // back to a bottom-left origin inside `rect`, so the image lands upright
-        context.translateBy(x: rect.minX, y: rect.maxY)
-        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: rect.midX, y: rect.midY)
+        // images draw bottom row first, so upright needs the y axis turned back over
+        context.scaleBy(x: box.flipX ? -1 : 1, y: box.flipY ? 1 : -1)
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.draw(image, in: CGRect(x: -rect.width / 2, y: -rect.height / 2,
+                                       width: rect.width, height: rect.height))
         refresh()
     }
 
     /// a copy of `image`'s pixels in `rect`, or nil if the rect is empty
-    private func tile(from image: CGImage, in rect: CGRect) -> PixelTile? {
+    func tile(from image: CGImage, in rect: CGRect) -> PixelTile? {
         guard !rect.isEmpty, let cropped = image.cropping(to: rect),
               let space = context.colorSpace
         else { return nil }
