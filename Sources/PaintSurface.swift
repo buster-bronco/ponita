@@ -117,7 +117,7 @@ final class PaintSurface {
     private func stamp(_ sample: StrokeSample, stroke: Stroke) {
         let brush = stroke.brush
         let radius = diameter(for: sample.pressure, brush: brush) / 2
-        let opacity = brush.opacityCurve(sample.pressure)
+        let opacity = brush.opacity * brush.opacityCurve(sample.pressure)
         guard opacity > 0 else { return }
 
         // Several dabs overlap each point, so per-dab alpha is chosen so their

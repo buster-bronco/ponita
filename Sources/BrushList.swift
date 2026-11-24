@@ -1,28 +1,84 @@
 import SwiftUI
 
-/// brush preset picker; presets aren't editable yet
+/// brush preset picker, with size and opacity sliders for the selected preset
 struct BrushList: View {
-    let brushes: [Brush]
-    @Binding var selection: Brush
+    @Binding var brushes: [Brush]
+    @Binding var selection: Brush.ID
 
     var body: some View {
-        List(brushes) { brush in
-            let isSelected = brush.id == selection.id
-            HStack {
-                Label(brush.name, systemImage: "paintbrush.pointed")
-                    .lineLimit(1)
-                Spacer()
-                Text("\(Int(brush.diameter)) px")
-                    // secondary gray is too faint on the selection gray
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+        VStack(spacing: 0) {
+            List(brushes) { brush in
+                let isSelected = brush.id == selection
+                HStack {
+                    Label(brush.name, systemImage: "paintbrush.pointed")
+                        .lineLimit(1)
+                    Spacer()
+                    Text("\(Int(brush.diameter.rounded())) px")
+                        // secondary gray is too faint on the selection gray
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                }
+                .foregroundStyle(.primary)
+                .fontWeight(isSelected ? .bold : nil)
+                .contentShape(Rectangle())
+                .onTapGesture { selection = brush.id }
+                // same neutral highlight as the layer docker
+                .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
             }
-            .foregroundStyle(.primary)
-            .fontWeight(isSelected ? .bold : nil)
-            .contentShape(Rectangle())
-            .onTapGesture { selection = brush }
-            // same neutral highlight as the layer docker
-            .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
+            if let index = brushes.firstIndex(where: { $0.id == selection }) {
+                Divider()
+                BrushControls(brush: $brushes[index])
+            }
         }
         .tint(.primary)
+    }
+}
+
+/// size and opacity of one brush
+private struct BrushControls: View {
+    @Binding var brush: Brush
+
+    static let sizeRange: ClosedRange<CGFloat> = 1...1000
+
+    /// Log scale, so small sizes get as much travel as big ones (like Krita's slider).
+    private var logDiameter: Binding<CGFloat> {
+        Binding {
+            log(brush.diameter)
+        } set: {
+            brush.diameter = min(max(exp($0).rounded(), Self.sizeRange.lowerBound),
+                                 Self.sizeRange.upperBound)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            SliderRow(title: "Size", value: logDiameter,
+                      range: log(Self.sizeRange.lowerBound)...log(Self.sizeRange.upperBound),
+                      text: "\(Int(brush.diameter.rounded())) px")
+            SliderRow(title: "Opacity", value: $brush.opacity, range: 0...1,
+                      text: Double(brush.opacity).formatted(.percent.precision(.fractionLength(0))))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+}
+
+private struct SliderRow: View {
+    let title: String
+    @Binding var value: CGFloat
+    let range: ClosedRange<CGFloat>
+    let text: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .frame(width: 64, alignment: .leading)
+            Slider(value: $value, in: range)
+                .accessibilityLabel(title)
+                .accessibilityValue(text)
+            Text(text)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 64, alignment: .trailing)
+        }
     }
 }

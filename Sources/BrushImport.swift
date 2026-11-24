@@ -57,8 +57,12 @@ extension BrushTranslation {
         if let tip, tip.useAutoSpacing { lost.append("auto spacing") }
 
         // Size and opacity: the only dynamics the engine has, driven by pressure.
-        let size = Self.pressureCurve(preset.curveOption("Size"), alwaysOn: false, lost: &lost)
-        let opacity = Self.pressureCurve(preset.curveOption("Opacity"), alwaysOn: true, lost: &lost)
+        // Size strength scales the curve; opacity strength is the brush's opacity
+        let sizeOption = preset.curveOption("Size")
+        let size = Self.pressureCurve(sizeOption, alwaysOn: false, lost: &lost)
+            .scaled(by: sizeOption.map { $0.isChecked == true ? $0.strength : 1 } ?? 1)
+        let opacityOption = preset.curveOption("Opacity")
+        let opacityCurve = Self.pressureCurve(opacityOption, alwaysOn: true, lost: &lost)
 
         if let flow = preset.curveOption("Flow"), flow.useCurve || flow.strength < 1 {
             lost.append("flow")
@@ -84,28 +88,25 @@ extension BrushTranslation {
             spacing: tip?.spacing ?? 0.1,
             edge: edge,
             sizeCurve: size,
-            opacityCurve: opacity,
+            opacity: opacityOption?.strength ?? 1,
+            opacityCurve: opacityCurve,
             color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         unsupported = lost
     }
 
-    /// The option's pressure curve scaled by its strength; constant when the option
-    /// is off or ignores sensors. Other sensors are reported, not applied.
     /// `alwaysOn` options (Opacity) have no switch in Krita's pixel engine.
     private static func pressureCurve(_ option: CurveOption?, alwaysOn: Bool,
                                       lost: inout [String]) -> Curve {
-        guard let option, alwaysOn || option.isChecked == true else { return .constant(1) }
-        let strength = option.strength
-        guard option.useCurve else { return .constant(strength) }
-
+        guard let option, alwaysOn || option.isChecked == true, option.useCurve else {
+            return .constant(1)
+        }
         for sensor in option.sensors where sensor.id != "pressure" {
             lost.append("\(option.id) from \(sensor.id)")
         }
         guard let pressure = option.sensors.first(where: { $0.id == "pressure" }) else {
-            return .constant(strength)
+            return .constant(1)
         }
-        let points = option.curve(for: pressure).points
-        return Curve(points: points.map { CGPoint(x: $0.x, y: $0.y * strength) })
+        return Curve(points: option.curve(for: pressure).points.map { CGPoint(x: $0.x, y: $0.y) })
     }
 
     private static func pixelSize(_ png: Data) -> CGSize? {

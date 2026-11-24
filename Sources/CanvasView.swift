@@ -10,7 +10,11 @@ struct CanvasView: View {
     @State private var message = "Loading…"
 
     // painting
-    @State private var brush = BrushLibrary.builtIn[0]
+    /// Presets with this session's size/opacity tweaks, like Krita's
+    /// "temporarily save tweaks to presets"; not saved to disk.
+    @State private var brushes = BrushLibrary.builtIn
+    @State private var brushID = BrushLibrary.builtIn[0].id
+    private var brush: Brush { brushes.first { $0.id == brushID } ?? .fallback }
     @State private var showingBrushes = false
     @State private var erasing = false
     /// The layer the current stroke is painting on; nil while not painting.
@@ -62,8 +66,8 @@ struct CanvasView: View {
             }
             Button("Brush", systemImage: "paintbrush.pointed") { showingBrushes.toggle() }
                 .popover(isPresented: $showingBrushes) {
-                    BrushList(brushes: BrushLibrary.builtIn, selection: $brush)
-                        .frame(minWidth: 280, minHeight: 200)
+                    BrushList(brushes: $brushes, selection: $brushID)
+                        .frame(minWidth: 320, minHeight: 360)
                         .presentationCompactAdaptation(.popover)
                 }
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }

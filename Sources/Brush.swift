@@ -24,6 +24,11 @@ struct Curve: Sendable {
         }
         return last.y
     }
+
+    /// Same shape with every output multiplied by `factor`.
+    func scaled(by factor: CGFloat) -> Curve {
+        Curve(points: points.map { CGPoint(x: $0.x, y: $0.y * factor) })
+    }
 }
 
 /// A round brush tip. Has no erase flag: erasing is a stroke-time mode,
@@ -40,6 +45,9 @@ struct Brush: Sendable, Identifiable {
     var spacing: CGFloat
     var edge: Edge
     var sizeCurve: Curve
+    /// Overall opacity, 0…1, like Krita's preset/toolbar opacity.
+    var opacity: CGFloat
+    /// Pressure shape of the opacity, 0…1; multiplied by `opacity`.
     var opacityCurve: Curve
     var color: CGColor
 
@@ -50,6 +58,7 @@ struct Brush: Sendable, Identifiable {
         spacing: 0.2,
         edge: .soft,
         sizeCurve: .linear,
+        opacity: 1,
         opacityCurve: .linear,
         color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     )
