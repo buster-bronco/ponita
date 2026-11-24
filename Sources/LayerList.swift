@@ -71,6 +71,12 @@ struct LayerList: View {
                               edges: row.isPanel ? .top : .bottom)
             // so the popover's glass shows where a row has no backdrop
             .listRowBackground(Color.clear)
+            // full swipe off so a long drag only reveals the button
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !row.isPanel {
+                    Button("Delete", systemImage: "trash", role: .destructive) { delete(row.layer.id) }
+                }
+            }
         }
         .scrollContentBackground(.hidden)
         // cells match row heights so backgrounds fill them and header/panel halves line up
@@ -166,11 +172,30 @@ struct LayerList: View {
             generator(of: edit.id).wrappedValue = original
         } else {
             withAnimation(.snappy) {
-                stack.layers.remove(edit.id)
+                stack.remove(edit.id)
                 selection = edit.previousSelection
             }
         }
         editingGenerator = nil
+    }
+
+    /// removes a layer and everything in it
+    /// a selection inside it moves like Krita's: to the layer below in the same parent,
+    /// else the one above, else the parent
+    private func delete(_ id: Layer.ID) {
+        withAnimation(.snappy) {
+            if let selected = selection,
+               selected == id || stack.layers.ancestors(of: selected)?.contains(id) == true {
+                let parent = stack.layers.ancestors(of: id)?.last
+                let siblings = parent.flatMap { stack.layers.layer(id: $0)?.children } ?? stack.layers
+                let index = siblings.firstIndex { $0.id == id } ?? 0
+                let rest = siblings.filter { $0.id != id }
+                // top first, so the layer below now sits at the deleted layer's index
+                selection = rest.indices.contains(index) ? rest[index].id : rest.last?.id ?? parent
+                expanded = nil
+            }
+            stack.remove(id)
+        }
     }
 
     /// tapping the selected layer toggles its detail panel

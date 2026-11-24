@@ -59,6 +59,16 @@ struct LayerStack {
         }
         return layer.id
     }
+
+    /// takes layer `id` out of the stack along with everything inside it, pixels included
+    mutating func remove(_ id: Layer.ID) {
+        var pending = layers.layer(id: id).map { [$0] } ?? []
+        while let layer = pending.popLast() {
+            surfaces[layer.id] = nil
+            pending += layer.children ?? []
+        }
+        layers.remove(id)
+    }
 }
 
 extension [Layer] {
