@@ -67,7 +67,7 @@ struct CanvasView: View {
             Button("Brush", systemImage: "paintbrush.pointed") { showingBrushes.toggle() }
                 .popover(isPresented: $showingBrushes) {
                     BrushList(brushes: $brushes, selection: $brushID)
-                        .frame(minWidth: 320, minHeight: 360)
+                        .frame(minWidth: 500, minHeight: 400)
                         .presentationCompactAdaptation(.popover)
                 }
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
@@ -75,7 +75,7 @@ struct CanvasView: View {
                 .popover(isPresented: $showingLayers) {
                     if let stack = Binding($stack) {
                         LayerList(layers: stack.layers, selection: $selectedLayer)
-                            .frame(minWidth: 360, minHeight: 400)
+                            .frame(minWidth: 500, minHeight: 600)
                             .presentationCompactAdaptation(.popover)
                     }
                 }
