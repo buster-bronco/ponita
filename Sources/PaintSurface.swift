@@ -113,7 +113,56 @@ final class PaintSurface {
         guard let stroke else { return nil }
         let rect = stroke.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
             .integral.intersection(CGRect(origin: .zero, size: size))
-        guard !rect.isEmpty, let before = stroke.before.cropping(to: rect),
+        return tile(from: stroke.before, in: rect)
+    }
+
+    // MARK: Moving pixels
+
+    /// takes the pixels inside `area` off the surface
+    /// returns them cropped to the area's bounds, where those bounds are, and the tile that undoes the lift
+    func lift(_ area: CGPath) -> (image: CGImage, rect: CGRect, before: PixelTile)? {
+        let rect = area.boundingBoxOfPath.integral.intersection(CGRect(origin: .zero, size: size))
+        // a CGImage drawn upright puts its first row at the top, so the path flips to match
+        var toLifted = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -rect.minX, ty: rect.maxY)
+        guard !rect.isEmpty, let before = tile(from: snapshot, in: rect),
+              let cropped = snapshot.cropping(to: rect),
+              let clip = area.copy(using: &toLifted),
+              let space = context.colorSpace,
+              let lifted = CGContext(
+                data: nil, width: Int(rect.width), height: Int(rect.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        lifted.addPath(clip)
+        lifted.clip()
+        lifted.draw(cropped, in: CGRect(origin: .zero, size: rect.size))
+        guard let image = lifted.makeImage() else { return nil }
+
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.addPath(area)
+        context.clip()
+        context.setBlendMode(.clear)
+        context.fill(rect)
+        refresh()
+        return (image, rect, before)
+    }
+
+    /// draws `image` over the surface, scaled to fill `rect`
+    func place(_ image: CGImage, in rect: CGRect) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        // back to a bottom-left origin inside `rect`, so the image lands upright
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        refresh()
+    }
+
+    /// a copy of `image`'s pixels in `rect`, or nil if the rect is empty
+    private func tile(from image: CGImage, in rect: CGRect) -> PixelTile? {
+        guard !rect.isEmpty, let cropped = image.cropping(to: rect),
               let space = context.colorSpace
         else { return nil }
 
@@ -127,7 +176,7 @@ final class PaintSurface {
             else { return false }
             // same format, size and colour space, so this is a straight byte copy
             tile.setBlendMode(.copy)
-            tile.draw(before, in: CGRect(x: 0, y: 0, width: width, height: height))
+            tile.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         return copied ? PixelTile(rect: rect, bytes: bytes) : nil

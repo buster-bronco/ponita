@@ -74,7 +74,9 @@ struct CanvasView: View {
         .overlay(alignment: .bottom) {
             if let document, tool == .marquee {
                 MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
-                               deselect: { document.select(nil) })
+                               canCut: document.stack.paintTarget(for: document.selection) != nil,
+                               deselect: { document.select(nil) },
+                               cut: { cutToNewLayer(document) })
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule())
@@ -181,7 +183,7 @@ struct CanvasView: View {
             onEnd: {
                 // a cancelled stroke stays painted too, so it's recorded the same way
                 if let surface = strokeTarget, let tile = surface.end() {
-                    document.record(StrokeEdit(surface: surface, tile: tile))
+                    document.record(PixelEdit(name: "Brush Stroke", surface: surface, tile: tile))
                 }
                 strokeTarget = nil
                 if !lasso.isEmpty {
@@ -192,6 +194,19 @@ struct CanvasView: View {
         .rotationEffect(transform.angle)
         .scaleEffect(transform.zoom)
         .offset(transform.pan)
+    }
+
+    /// moves the selected area's pixels onto a new layer just above, keeping the selection area
+    private func cutToNewLayer(_ document: Document) {
+        guard let area = document.selectionArea,
+              let source = document.stack.paintTarget(for: document.selection) else { return }
+        document.editPixels("Cut to New Layer") {
+            guard let (image, rect, before) = source.lift(area) else { return [] }
+            let id = document.stack.add(.paint, above: document.selection)
+            document.stack.surfaces[id]?.place(image, in: rect)
+            document.selection = id
+            return [PixelEdit(name: "Cut to New Layer", surface: source, tile: before)]
+        }
     }
 
     private func load() {

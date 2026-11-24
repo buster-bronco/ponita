@@ -69,6 +69,19 @@ final class Document {
         return result
     }
 
+    /// makes `change` to the layer tree and to pixels one undo step
+    /// `change` returns the pixel edits it made; undo takes the tree back first, then the pixels
+    func editPixels(_ name: String, _ change: () -> [PixelEdit]) {
+        let before = snapshot
+        var commands: [any Command] = change()
+        let after = snapshot
+        if after.stack.layers != before.stack.layers {
+            commands.append(LayerTreeEdit(name: name, before: before, after: after))
+        }
+        guard !commands.isEmpty else { return }
+        history.record(CommandGroup(name: name, commands: commands))
+    }
+
     /// starts gathering edits into one step, until `commitEdit` or `cancelEdit`
     func beginEdit(_ name: String) {
         // a session left open by a view that went away before ending it

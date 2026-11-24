@@ -11,8 +11,10 @@ extension KraArchive {
 
     /// A paint layer's pixels as an image the size of the document,
     /// with the layer's offset applied and anything outside the canvas cropped.
-    public func image(of layer: Layer, in document: KraDocument) throws -> CGImage {
-        let base = "\(document.name)/layers/\(layer.filename)"
+    /// With `keyframe`, that animation frame's pixels and offset instead.
+    public func image(of layer: Layer, in document: KraDocument, keyframe: Layer.Keyframe? = nil) throws -> CGImage {
+        let base = "\(document.name)/layers/\(keyframe?.frame ?? layer.filename)"
+        let offsetX = keyframe?.x ?? layer.x, offsetY = keyframe?.y ?? layer.y
         let tiles = try TiledData(try data(at: base))
 
         let width = document.width, height = document.height
@@ -26,7 +28,7 @@ extension KraArchive {
 
         try pixels.withUnsafeMutableBufferPointer { out in
             try tiles.forEachTile { originX, originY, tile in
-                let left = originX + layer.x, top = originY + layer.y
+                let left = originX + offsetX, top = originY + offsetY
                 let cols = max(0, min(tiles.tileWidth, width - left) - max(0, -left))
                 guard cols > 0 else { return }
                 let firstCol = max(0, -left)
@@ -41,7 +43,8 @@ extension KraArchive {
             }
         }
 
-        let space = (try? data(at: base + ".icc")).flatMap { CGColorSpace(iccData: $0 as CFData) }
+        // one profile per layer, shared by its frames
+        let space = (try? data(at: "\(document.name)/layers/\(layer.filename).icc")).flatMap { CGColorSpace(iccData: $0 as CFData) }
             ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let provider = CGDataProvider(data: Data(pixels) as CFData),
               let image = CGImage(

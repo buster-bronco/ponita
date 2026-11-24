@@ -75,20 +75,37 @@ struct LayerTreeEdit: Command {
     func revert(on document: Document) { document.restore(before) }
 }
 
-/// one stroke's pixels on one surface
+/// a change to one surface's pixels
 /// undo and redo both swap the tile with the surface, so it always holds the state to go back to
-final class StrokeEdit: Command {
+final class PixelEdit: Command {
+    let name: String
     let surface: PaintSurface
     private var tile: PixelTile
 
-    init(surface: PaintSurface, tile: PixelTile) {
+    init(name: String, surface: PaintSurface, tile: PixelTile) {
+        self.name = name
         self.surface = surface
         self.tile = tile
     }
 
-    var name: String { "Brush Stroke" }
     var cost: Int { tile.bytes.count }
 
     func apply(to document: Document) { surface.swap(&tile) }
     func revert(on document: Document) { surface.swap(&tile) }
+}
+
+/// several commands as one step, reverted in reverse order
+struct CommandGroup: Command {
+    let name: String
+    let commands: [any Command]
+
+    var cost: Int { commands.reduce(0) { $0 + $1.cost } }
+
+    func apply(to document: Document) {
+        for command in commands { command.apply(to: document) }
+    }
+
+    func revert(on document: Document) {
+        for command in commands.reversed() { command.revert(on: document) }
+    }
 }

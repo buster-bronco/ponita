@@ -4,7 +4,10 @@ import SwiftUI
 struct MarqueeOptions: View {
     @Binding var mode: SelectionMode
     let hasSelection: Bool
+    /// the selected layer is a visible, unlocked paint layer
+    let canCut: Bool
     let deselect: () -> Void
+    let cut: () -> Void
 
     var body: some View {
         HStack(spacing: 16) {
@@ -16,6 +19,8 @@ struct MarqueeOptions: View {
             .fixedSize()
             Button("Deselect", systemImage: "xmark.circle", action: deselect)
                 .disabled(!hasSelection)
+            Button("Cut to New Layer", systemImage: "scissors", action: cut)
+                .disabled(!hasSelection || !canCut)
         }
         .labelStyle(.titleAndIcon)
     }
