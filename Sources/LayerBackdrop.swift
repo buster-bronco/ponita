@@ -18,7 +18,7 @@ enum LayerBackdrops {
         var images: [Layer.ID: CGImage] = [:]
         func walk(_ layers: [Layer]) {
             for layer in layers {
-                if hasContent(layer, in: stack), let image = render(layer, stack: stack) {
+                if let image = render(layer, stack: stack) {
                     images[layer.id] = image
                 }
                 walk(layer.children ?? [])
@@ -38,8 +38,9 @@ enum LayerBackdrops {
         }
     }
 
-    private static func render(_ layer: Layer, stack: LayerStack) -> CGImage? {
-        guard stack.size.width > 0, stack.size.height > 0 else { return nil }
+    /// One layer's backdrop; nil when it has nothing to show
+    static func render(_ layer: Layer, stack: LayerStack) -> CGImage? {
+        guard hasContent(layer, in: stack), stack.size.width > 0, stack.size.height > 0 else { return nil }
         let size = CGSize(width: width, height: (width * stack.size.height / stack.size.width).rounded(.up))
         let renderer = ImageRenderer(content: LayerContent(layer: layer, stack: stack)
             .frame(width: size.width, height: size.height))

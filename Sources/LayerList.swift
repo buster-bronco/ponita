@@ -97,7 +97,17 @@ struct LayerList: View {
                 generator: generator(of: edit.id),
                 title: edit.original == nil ? "New Fill Layer" : "Fill Layer",
                 cancel: { cancel(edit) },
-                done: { editingGenerator = nil })
+                done: {
+                    // groups around the layer draw it into their backdrops too
+                    let ids = (stack.layers.ancestors(of: edit.id) ?? []) + [edit.id]
+                    let rendered = ids.map { id in
+                        stack.layers.layer(id: id).flatMap { LayerBackdrops.render($0, stack: stack) }
+                    }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        for (id, image) in zip(ids, rendered) { backdrops[id] = image }
+                    }
+                    editingGenerator = nil
+                })
         }
         .task {
             let rendered = LayerBackdrops.render(stack.layers, stack: stack)
