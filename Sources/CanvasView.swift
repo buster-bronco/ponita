@@ -10,7 +10,7 @@ struct CanvasView: View {
     @State private var message = "Loading…"
 
     // painting
-    @State private var brush = Brush.mainStay
+    @State private var brush = BrushLibrary.builtIn[0]
     @State private var showingBrushes = false
     @State private var erasing = false
     /// The layer the current stroke is painting on; nil while not painting.
@@ -62,7 +62,7 @@ struct CanvasView: View {
             }
             Button("Brush", systemImage: "paintbrush.pointed") { showingBrushes.toggle() }
                 .popover(isPresented: $showingBrushes) {
-                    BrushList(brushes: Brush.presets, selection: $brush)
+                    BrushList(brushes: BrushLibrary.builtIn, selection: $brush)
                         .frame(minWidth: 280, minHeight: 200)
                         .presentationCompactAdaptation(.popover)
                 }

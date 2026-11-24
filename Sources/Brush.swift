@@ -8,6 +8,11 @@ struct Curve: Sendable {
 
     static let linear = Curve(points: [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)])
 
+    /// Ignores the input.
+    static func constant(_ y: CGFloat) -> Curve {
+        Curve(points: [CGPoint(x: 0, y: y), CGPoint(x: 1, y: y)])
+    }
+
     func callAsFunction(_ x: CGFloat) -> CGFloat {
         let x = min(max(x, 0), 1)
         guard let first = points.first, let last = points.last else { return x }
@@ -38,28 +43,14 @@ struct Brush: Sendable, Identifiable {
     var opacityCurve: Curve
     var color: CGColor
 
-    /// Loosely modelled on MainStay from Essential_Brushes.bundle:
-    /// gauss circle, 40px, spacing 0.2, pressure on size and opacity.
-    static let mainStay = Brush(
-        name: "MainStay",
+    /// Used only if the shipped brush pack fails to load (see `BrushLibrary`).
+    static let fallback = Brush(
+        name: "Basic Round",
         diameter: 40,
         spacing: 0.2,
         edge: .soft,
-        sizeCurve: Curve(points: [
-            CGPoint(x: 0, y: 0.0698697),
-            CGPoint(x: 0.196891, y: 0.144105),
-            CGPoint(x: 0.689119, y: 0.812227),
-            CGPoint(x: 1, y: 1),
-        ]),
-        opacityCurve: Curve(points: [
-            CGPoint(x: 0, y: 0),
-            CGPoint(x: 0.325305, y: 0.288175),
-            CGPoint(x: 0.727782, y: 0.924817),
-            CGPoint(x: 1, y: 1),
-        ]),
+        sizeCurve: .linear,
+        opacityCurve: .linear,
         color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     )
-
-    /// Brushes offered in the picker.
-    static let presets: [Brush] = [.mainStay]
 }

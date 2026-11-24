@@ -2,10 +2,12 @@ import Foundation
 import Testing
 @testable import KraKit
 
-private let essentials = URL(filePath: #filePath)
+private let brushes = URL(filePath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
-    .appending(path: "Resources/Brushes/Essential_Brushes.bundle")
+    .appending(path: "Resources/Brushes")
+private let essentials = brushes.appending(path: "Essential_Brushes.bundle")
+private let kritaDefaults = brushes.appending(path: "Krita_4_Default_Resources.bundle")
 
 private func preset(_ file: String) throws -> (KritaPreset, KritaBundle) {
     let bundle = try KritaBundle(url: essentials)
@@ -22,6 +24,17 @@ private func preset(_ file: String) throws -> (KritaPreset, KritaBundle) {
         "paintoppresets/Round mixing brush.kpp",
         "paintoppresets/k) Blender Basic.kpp",
     ])
+}
+
+@Test func readsFavoritesTagFromManifest() throws {
+    let bundle = try KritaBundle(url: kritaDefaults)
+    #expect(bundle.presetPaths.count == 117)
+    let favorites = bundle.presetPaths.filter { bundle.tags(at: $0).contains(KritaBundle.favoritesTag) }
+    #expect(favorites.count == 12)
+    #expect(favorites.first == "paintoppresets/a)_Eraser_Small.kpp")
+    #expect(bundle.tags(at: "paintoppresets/k)_Blender_Basic.kpp") == [KritaBundle.favoritesTag, "Digital", "Sketch"])
+    // Every favourite parses.
+    for path in favorites { _ = try bundle.preset(at: path) }
 }
 
 @Test func rejectsKraAsBundle() throws {

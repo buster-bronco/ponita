@@ -1,0 +1,169 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import KraKit
+import os
+
+/// A Krita preset translated into a `Brush`, plus what the translation lost.
+struct BrushTranslation {
+    let brush: Brush
+    /// Enabled Krita settings the brush can't express yet (or only approximates).
+    /// Should shrink as the engine learns more of Krita's model.
+    let unsupported: [String]
+}
+
+extension BrushTranslation {
+    /// Options a preset can switch on that the engine ignores today, by Krita id.
+    private static let ignoredOptions = [
+        "Ratio", "Rotation", "Scatter", "Spacing", "Mirror", "Softness", "Sharpness",
+        "Darken", "Mix", "h", "s", "v", "Rate", "Gradient",
+    ]
+    /// Colorsmudge-only options. Krita keeps them in presets of other engines
+    /// when a preset was converted, switched on but unused, so check the engine.
+    private static let smudgeOptions = ["ColorRate", "SmudgeRate", "SmudgeRadius", "PaintThickness"]
+
+    init(preset: KritaPreset, bundle: KritaBundle?) {
+        var lost: [String] = []
+
+        if preset.paintop != "paintbrush" {
+            lost.append("engine \(preset.paintop), painted as a pixel brush")
+        }
+
+        // Tip
+        var diameter: CGFloat = 20
+        var edge = Brush.Edge.hard
+        let tip = preset.brushTip
+        switch tip?.shape {
+        case .auto(let mask):
+            diameter = mask.diameter
+            // Gauss and soft (curve-shaped) falloffs, or a default one that fades
+            // over half the radius, read as soft.
+            let soft = mask.falloff != "default" || min(mask.horizontalFade, mask.verticalFade) >= 0.5
+            edge = soft ? .soft : .hard
+            if mask.falloff != "gauss" {
+                lost.append("tip falloff \(mask.falloff) (fade \(mask.horizontalFade)/\(mask.verticalFade)) approximated as \(soft ? "soft" : "hard")")
+            }
+            if mask.shape != "circle" { lost.append("tip shape \(mask.shape)") }
+            if mask.ratio != 1 { lost.append("tip ratio \(mask.ratio)") }
+        case .image(let filename, let scale, _):
+            let side = preset.tipImage(in: bundle).flatMap(Self.pixelSize).map { max($0.width, $0.height) } ?? 20
+            diameter = side * scale
+            lost.append("image tip \(filename), drawn as a round tip")
+        case .unsupported(let type):
+            lost.append("tip type \(type)")
+        case nil:
+            lost.append("no brush_definition")
+        }
+        if let tip, tip.useAutoSpacing { lost.append("auto spacing") }
+
+        // Size and opacity: the only dynamics the engine has, driven by pressure.
+        let size = Self.pressureCurve(preset.curveOption("Size"), alwaysOn: false, lost: &lost)
+        let opacity = Self.pressureCurve(preset.curveOption("Opacity"), alwaysOn: true, lost: &lost)
+
+        if let flow = preset.curveOption("Flow"), flow.useCurve || flow.strength < 1 {
+            lost.append("flow")
+        }
+        let engineOptions = Self.ignoredOptions + (preset.paintop == "colorsmudge" ? Self.smudgeOptions : [])
+        for id in engineOptions {
+            guard let option = preset.curveOption(id), option.isChecked == true else { continue }
+            let sensors = option.useCurve ? option.sensors.map(\.id).joined(separator: "+") : "fixed"
+            lost.append("\(id) (\(sensors))")
+        }
+        // Texture strength has its own switch, but only means anything with texture on.
+        if let texture = preset.texture, texture.isEnabled {
+            let sensors = preset.curveOption("Texture/Strength/")?.sensors.map(\.id) ?? []
+            lost.append("grain texture \(texture.patternName), strength from \(sensors.isEmpty ? "nothing" : sensors.joined(separator: "+"))")
+        }
+        if let op = preset.string("CompositeOp"), op != "normal" { lost.append("blend mode \(op)") }
+        if preset.bool("PaintOpSettings/isAirbrushing") == true { lost.append("airbrush") }
+        if preset.bool("MaskingBrush/Enabled") == true { lost.append("masking brush") }
+
+        brush = Brush(
+            name: preset.name.replacingOccurrences(of: "_", with: " "),
+            diameter: max(diameter, 1),
+            spacing: tip?.spacing ?? 0.1,
+            edge: edge,
+            sizeCurve: size,
+            opacityCurve: opacity,
+            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        unsupported = lost
+    }
+
+    /// The option's pressure curve scaled by its strength; constant when the option
+    /// is off or ignores sensors. Other sensors are reported, not applied.
+    /// `alwaysOn` options (Opacity) have no switch in Krita's pixel engine.
+    private static func pressureCurve(_ option: CurveOption?, alwaysOn: Bool,
+                                      lost: inout [String]) -> Curve {
+        guard let option, alwaysOn || option.isChecked == true else { return .constant(1) }
+        let strength = option.strength
+        guard option.useCurve else { return .constant(strength) }
+
+        for sensor in option.sensors where sensor.id != "pressure" {
+            lost.append("\(option.id) from \(sensor.id)")
+        }
+        guard let pressure = option.sensors.first(where: { $0.id == "pressure" }) else {
+            return .constant(strength)
+        }
+        let points = option.curve(for: pressure).points
+        return Curve(points: points.map { CGPoint(x: $0.x, y: $0.y * strength) })
+    }
+
+    private static func pixelSize(_ png: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return CGSize(width: w, height: h)
+    }
+}
+
+/// Brushes offered in the picker: the Krita packs shipped in the app.
+enum BrushLibrary {
+    private static let log = Logger(subsystem: "com.ponita", category: "brushes")
+
+    /// The user's own pack first, then Krita's default "★ My Favorites".
+    /// Names must be unique (they're the ids); an earlier pack wins, so the
+    /// user's edited copy of a default replaces Krita's.
+    static let builtIn: [Brush] = {
+        let packs = [
+            shipped("Essential_Brushes").map { load(bundleAt: $0) } ?? [],
+            shipped("Krita_4_Default_Resources").map {
+                load(bundleAt: $0, tagged: KritaBundle.favoritesTag)
+            } ?? [],
+        ]
+        var seen = Set<String>()
+        let brushes = packs.joined().filter { seen.insert($0.name).inserted }
+        return brushes.isEmpty ? [.fallback] : brushes
+    }()
+
+    private static func shipped(_ name: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: "bundle", subdirectory: "Brushes")
+    }
+
+    /// Presets in a Krita bundle that parse, optionally only those with `tag`
+    /// in the bundle's manifest; failures and losses are logged.
+    static func load(bundleAt url: URL, tagged tag: String? = nil) -> [Brush] {
+        do {
+            let bundle = try KritaBundle(url: url)
+            let paths = bundle.presetPaths.filter { path in
+                tag.map { bundle.tags(at: path).contains($0) } ?? true
+            }
+            return paths.compactMap { path in
+                do {
+                    let translation = BrushTranslation(preset: try bundle.preset(at: path), bundle: bundle)
+                    if !translation.unsupported.isEmpty {
+                        log.debug("\(translation.brush.name, privacy: .public) loses: \(translation.unsupported.joined(separator: "; "), privacy: .public)")
+                    }
+                    return translation.brush
+                } catch {
+                    log.error("Skipped \(path, privacy: .public): \(error, privacy: .public)")
+                    return nil
+                }
+            }
+        } catch {
+            log.error("Couldn't open \(url.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+            return []
+        }
+    }
+}

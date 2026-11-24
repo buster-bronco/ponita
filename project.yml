@@ -12,7 +12,10 @@ targets:
   Ponita:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - path: Resources/Brushes   # Krita brush packs, copied as-is into Brushes/
+        type: folder
     dependencies:
       - package: KraKit
     settings:
