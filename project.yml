@@ -37,6 +37,10 @@ targets:
           - CFBundleTypeName: Krita Document
             LSHandlerRank: Default
             LSItemContentTypes: [org.krita.kra]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.ponita.layer   # in-app layer drags in the docker
+            UTTypeDescription: Ponita Layer
+            UTTypeConformsTo: [public.data]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: org.krita.kra
             UTTypeDescription: Krita Document

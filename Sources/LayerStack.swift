@@ -54,9 +54,8 @@ struct LayerStack {
         if kind == .paint {
             surfaces[layer.id] = PaintSurface(size: size)
         }
-        if !layers.insert(layer, above: id) {
-            layers.insert(layer, at: 0)
-        }
+        let placed = id.map { layers.insert(layer, at: .above($0)) } ?? false
+        if !placed { layers.insert(layer, at: 0) }
         return layer.id
     }
 
@@ -68,6 +67,20 @@ struct LayerStack {
             pending += layer.children ?? []
         }
         layers.remove(id)
+    }
+}
+
+/// a slot in the layer tree, relative to a layer already there
+enum LayerPlacement: Equatable {
+    case above(Layer.ID)
+    case below(Layer.ID)
+    /// top of a group's children
+    case into(Layer.ID)
+
+    var target: Layer.ID {
+        switch self {
+        case .above(let id), .below(let id), .into(let id): id
+        }
     }
 }
 
@@ -85,18 +98,36 @@ extension [Layer] {
         return false
     }
 
-    /// puts `layer` just above `id` in the same parent; false if `id` isn't in the tree
-    mutating func insert(_ layer: Layer, above id: Layer.ID?) -> Bool {
-        guard let id else { return false }
+    /// puts `layer` at `place`; false if its layer isn't in the tree, or `into` names a non-group
+    mutating func insert(_ layer: Layer, at place: LayerPlacement) -> Bool {
         for i in indices {
-            if self[i].id == id {
+            if self[i].id == place.target {
+                switch place {
                 // top of stack first, so above is the same index
-                insert(layer, at: i)
+                case .above: insert(layer, at: i)
+                case .below: insert(layer, at: i + 1)
+                case .into:
+                    guard self[i].kind == .group else { return false }
+                    self[i].children = [layer] + (self[i].children ?? [])
+                }
                 return true
             }
-            if self[i].children?.insert(layer, above: id) == true { return true }
+            if self[i].children?.insert(layer, at: place) == true { return true }
         }
         return false
+    }
+
+    /// takes layer `id` out and puts it back at `place`
+    /// false and unchanged if `place` is the layer itself or inside it
+    @discardableResult
+    mutating func move(_ id: Layer.ID, to place: LayerPlacement) -> Bool {
+        guard place.target != id, ancestors(of: place.target)?.contains(id) == false,
+              let layer = layer(id: id) else { return false }
+        var moved = self
+        moved.remove(id)
+        guard moved.insert(layer, at: place) else { return false }
+        self = moved
+        return true
     }
 
     /// takes the layer with `id` out of the tree
