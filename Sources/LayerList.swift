@@ -6,9 +6,9 @@ struct LayerList: View {
     /// per level of group nesting
     static let indent: CGFloat = 20
 
-    @Binding var layers: [Layer]
-    /// read only, for thumbnails
-    let stack: LayerStack
+    @Binding var stack: LayerStack
+    /// colour for new fill layers, like Krita's foreground colour
+    let fillColor: CGColor
     @Binding var selection: Layer.ID?
     /// layer whose detail panel is open
     @State private var expanded: Layer.ID?
@@ -20,6 +20,8 @@ struct LayerList: View {
     @State private var headerHeight: CGFloat = 44
     /// seeded with the expected size so the first expand doesn't jump
     @State private var panelHeight: CGFloat = LayerThumbnail.side + 16
+    /// fill layer in the generator editor
+    @State private var editingGenerator: GeneratorEdit?
 
     var body: some View {
         // panel is its own row: header never resizes, panel animates in and out under it
@@ -30,7 +32,10 @@ struct LayerList: View {
             let inset = CGFloat(row.depth) * Self.indent
             Group {
                 if row.isPanel {
-                    LayerDetail(layer: layer, stack: stack)
+                    LayerDetail(layer: layer, stack: stack, editGenerator: row.layer.kind == .generator ? {
+                        editingGenerator = GeneratorEdit(id: row.layer.id, original: row.layer.generator,
+                                                         previousSelection: selection)
+                    } : nil)
                 } else {
                     LayerHeader(layer: layer, isSelected: isSelected,
                                 isOpen: row.layer.children == nil ? nil : isOpen(row.layer.id))
@@ -71,8 +76,25 @@ struct LayerList: View {
         // cells match row heights so backgrounds fill them and header/panel halves line up
         .environment(\.defaultMinListRowHeight, 44)
         .tint(.primary)
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                AddLayerMenu(add: add)
+                Spacer()
+            }
+            // the list's tint doesn't reach its safe area inset
+            .tint(.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .sheet(item: $editingGenerator) { edit in
+            GeneratorEditor(
+                generator: generator(of: edit.id),
+                title: edit.original == nil ? "New Fill Layer" : "Fill Layer",
+                cancel: { cancel(edit) },
+                done: { editingGenerator = nil })
+        }
         .task {
-            let rendered = LayerBackdrops.render(layers, stack: stack)
+            let rendered = LayerBackdrops.render(stack.layers, stack: stack)
             withAnimation(.easeOut(duration: 0.25)) { backdrops = rendered }
         }
     }
@@ -91,16 +113,27 @@ struct LayerList: View {
                 }
             }
         }
-        add(layers, depth: 0)
+        add(stack.layers, depth: 0)
         return rows
     }
 
     /// looked up by id
     private func binding(for layer: Layer) -> Binding<Layer> {
         Binding(
-            get: { layers.layer(id: layer.id) ?? layer },
-            set: { layers.replace($0) }
+            get: { stack.layers.layer(id: layer.id) ?? layer },
+            set: { stack.layers.replace($0) }
         )
+    }
+
+    /// looked up by id; reads a default once the layer is gone so a closing sheet can still draw
+    private func generator(of id: Layer.ID) -> Binding<Layer.Generator> {
+        Binding {
+            stack.layers.layer(id: id)?.generator ?? .color(fillColor)
+        } set: { generator in
+            guard var layer = stack.layers.layer(id: id) else { return }
+            layer.generator = generator
+            stack.layers.replace(layer)
+        }
     }
 
     private func isOpen(_ id: Layer.ID) -> Binding<Bool> {
@@ -109,6 +142,35 @@ struct LayerList: View {
             set: { if $0 { openGroups.insert(id) } else { openGroups.remove(id) } }
         )
         .animation(.snappy)
+    }
+
+    /// adds above the selection, selects the new layer and opens the groups around it
+    /// a fill layer goes straight into the generator editor, like Krita's new fill layer dialog
+    private func add(_ kind: Layer.Kind) {
+        let previousSelection = selection
+        withAnimation(.snappy) {
+            let id = stack.add(kind, above: selection,
+                               generator: kind == .generator ? .color(fillColor) : nil)
+            openGroups.formUnion(stack.layers.ancestors(of: id) ?? [])
+            selection = id
+            expanded = nil
+            if kind == .generator {
+                editingGenerator = GeneratorEdit(id: id, original: nil, previousSelection: previousSelection)
+            }
+        }
+    }
+
+    /// puts back the generator, or removes a layer the add menu just made
+    private func cancel(_ edit: GeneratorEdit) {
+        if let original = edit.original {
+            generator(of: edit.id).wrappedValue = original
+        } else {
+            withAnimation(.snappy) {
+                stack.layers.remove(edit.id)
+                selection = edit.previousSelection
+            }
+        }
+        editingGenerator = nil
     }
 
     /// tapping the selected layer toggles its detail panel
@@ -138,17 +200,29 @@ private struct Row: Identifiable {
     var id: ID { ID(layer: layer.id, isPanel: isPanel) }
 }
 
-private extension [Layer] {
-    /// swaps in `layer` wherever its id is in the tree
-    @discardableResult
-    mutating func replace(_ layer: Layer) -> Bool {
-        for i in indices {
-            if self[i].id == layer.id {
-                self[i] = layer
-                return true
+private struct GeneratorEdit: Identifiable {
+    let id: Layer.ID
+    /// restored on cancel; nil for a layer the add menu just made, which cancel removes
+    let original: Layer.Generator?
+    let previousSelection: Layer.ID?
+}
+
+/// layer kinds the docker can add
+private struct AddLayerMenu: View {
+    let add: (Layer.Kind) -> Void
+
+    var body: some View {
+        Menu {
+            Button(Layer.defaultName(for: .paint), systemImage: Layer.Kind.paint.symbol) { add(.paint) }
+            Button(Layer.defaultName(for: .group), systemImage: Layer.Kind.group.symbol) { add(.group) }
+            Button(Layer.defaultName(for: .generator), systemImage: Layer.Kind.generator.symbol) {
+                add(.generator)
             }
-            if self[i].children?.replace(layer) == true { return true }
+        } label: {
+            Label("Add Layer", systemImage: "plus")
+                .labelStyle(.iconOnly)
+                .font(.title3)
+                .frame(width: 44, height: 44)
         }
-        return false
     }
 }

@@ -19,46 +19,55 @@ extension KraArchive {
             name: image.attributes["name"] ?? "",
             width: image.attributes["width"].flatMap(Int.init) ?? 0,
             height: image.attributes["height"].flatMap(Int.init) ?? 0,
-            layers: parseLayers(image["layers"]))
+            layers: parseLayers(image["layers"], in: image.attributes["name"] ?? ""))
     }
 
     /// Layer tree from maindoc.xml, top of stack first.
     public func layers() throws -> [Layer] {
         try document().layers
     }
-}
 
-/// Skips layers it can't read (unknown kind, bad attributes).
-private func parseLayers(_ list: AEXMLElement) -> [Layer] {
-    list.children.compactMap { el in
-        let parsedAttributes = el.attributes
-        guard el.name == "layer",
-              let id = parsedAttributes["uuid"].flatMap({ UUID(uuidString: $0.trimmingCharacters(in: ["{", "}"])) }),
-              let kind = parsedAttributes["nodetype"].flatMap(Layer.Kind.init(rawValue:)),
-              let opacity = parsedAttributes["opacity"].flatMap(UInt8.init)
-        else { return nil }
+    /// Skips layers it can't read (unknown kind, bad attributes).
+    /// `document` is the image name, the folder holding each layer's data.
+    private func parseLayers(_ list: AEXMLElement, in document: String) -> [Layer] {
+        list.children.compactMap { el in
+            let parsedAttributes = el.attributes
+            guard el.name == "layer",
+                  let id = parsedAttributes["uuid"].flatMap({ UUID(uuidString: $0.trimmingCharacters(in: ["{", "}"])) }),
+                  let kind = parsedAttributes["nodetype"].flatMap(Layer.Kind.init(rawValue:)),
+                  let opacity = parsedAttributes["opacity"].flatMap(UInt8.init)
+            else { return nil }
 
-        return Layer(
-            id: id,
-            name: parsedAttributes["name"] ?? "",
-            visible: parsedAttributes["visible"] == "1",
-            kind: kind,
-            opacity: opacity,
-            selected: parsedAttributes["selected"] == "true",
-            locked: parsedAttributes["locked"] == "1",
-            compositeOp: parsedAttributes["compositeop"] ?? "normal",
-            // One flag per channel with alpha last; Inherit Alpha switches alpha off.
-            inheritsAlpha: parsedAttributes["channelflags"].map { $0.count == 4 && $0.last == "0" } ?? false,
-            // Same layout; Alpha Lock stops painting on the alpha channel.
-            alphaLocked: kind == .paint
-                && (parsedAttributes["channellockflags"].map { $0.count == 4 && $0.last == "0" } ?? false),
-            passThrough: parsedAttributes["passthrough"] == "1",
-            colorLabel: parsedAttributes["colorlabel"].flatMap(Int.init)
-                .flatMap(Layer.ColorLabel.init(rawValue:)) ?? Layer.ColorLabel.none,
-            filename: parsedAttributes["filename"] ?? "",
-            x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
-            y: parsedAttributes["y"].flatMap(Int.init) ?? 0,
-            children: kind == .group ? parseLayers(el["layers"]) : nil
-        )
+            let filename = parsedAttributes["filename"] ?? ""
+            let generator = kind == .generator ? Layer.Generator(
+                name: parsedAttributes["generatorname"] ?? "",
+                version: parsedAttributes["generatorversion"].flatMap(Int.init) ?? 1,
+                filterConfig: (try? data(at: "\(document)/layers/\(filename).filterconfig"))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? "") : nil
+
+            return Layer(
+                id: id,
+                name: parsedAttributes["name"] ?? "",
+                visible: parsedAttributes["visible"] == "1",
+                kind: kind,
+                opacity: opacity,
+                selected: parsedAttributes["selected"] == "true",
+                locked: parsedAttributes["locked"] == "1",
+                compositeOp: parsedAttributes["compositeop"] ?? "normal",
+                // One flag per channel with alpha last; Inherit Alpha switches alpha off.
+                inheritsAlpha: parsedAttributes["channelflags"].map { $0.count == 4 && $0.last == "0" } ?? false,
+                // Same layout; Alpha Lock stops painting on the alpha channel.
+                alphaLocked: kind == .paint
+                    && (parsedAttributes["channellockflags"].map { $0.count == 4 && $0.last == "0" } ?? false),
+                passThrough: parsedAttributes["passthrough"] == "1",
+                colorLabel: parsedAttributes["colorlabel"].flatMap(Int.init)
+                    .flatMap(Layer.ColorLabel.init(rawValue:)) ?? Layer.ColorLabel.none,
+                filename: filename,
+                x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
+                y: parsedAttributes["y"].flatMap(Int.init) ?? 0,
+                children: kind == .group ? parseLayers(el["layers"], in: document) : nil,
+                generator: generator
+            )
+        }
     }
 }

@@ -70,11 +70,48 @@ private func composite(_ layers: [Layer], into ctx: CGContext, kra: KraArchive, 
             try composite(layer.children ?? [], into: group, kra: kra, doc: doc)
             ctx.draw(group.makeImage()!, in: rect)
         case .generator:
-            ctx.setFillColor(try #require(kra.fillColor(of: layer, in: doc)))
+            ctx.setFillColor(try #require(layer.generator?.color))
             ctx.fill(rect)
         default:
             Issue.record("unexpected \(layer.kind)")
         }
         ctx.restoreGState()
     }
+}
+
+@Test func namesNewLayersPastExistingOnes() throws {
+    let layers = try KraArchive(url: calas).layers()
+    #expect(layers.nextFilename == "layer8")
+    #expect(layers.nextName(for: .paint) == "Paint Layer 8")
+    #expect(layers.nextName(for: .group) == "Group 1")
+    #expect(layers.nextName(for: .generator) == "Fill Layer 1")
+    #expect([Layer]().nextFilename == "layer1")
+}
+
+@Test func newLayerHasKritaDefaults() {
+    let group = Layer(kind: .group, name: "Group 1", filename: "layer3")
+    #expect(group.visible && group.opacity == Layer.maxOpacity && group.compositeOp == "normal")
+    #expect(group.children?.isEmpty == true)
+    #expect(Layer(kind: .paint, name: "P", filename: "layer4").children == nil)
+}
+
+@Test func readsCalasBackgroundFill() throws {
+    let fill = try #require(try KraArchive(url: calas).layers().first { $0.kind == .generator })
+    let generator = try #require(fill.generator)
+    #expect(generator.name == "color" && generator.version == 1)
+    #expect(generator.params == ["color": "#757985"])
+    #expect(generator.color == CGColor(srgbRed: 0x75 / 255, green: 0x79 / 255, blue: 0x85 / 255, alpha: 1))
+}
+
+@Test func readsFillLayerDialogColor() throws {
+    let xml = #"<params version="1"><param name="color" type="color"><![CDATA[<!DOCTYPE color><color><RGB r="1" g="0.5" b="0" space="sRGB-elle-V2-srgbtrc.icc"/></color>]]></param></params>"#
+    let generator = Layer.Generator(name: "color", version: 1, filterConfig: xml)
+    #expect(generator.color == CGColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1))
+}
+
+@Test func writesFillColorAsHex() {
+    var generator = Layer.Generator.color(CGColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 0.3))
+    #expect(generator.params["color"] == "#ff8000")
+    generator.color = CGColor(srgbRed: 0x75 / 255, green: 0x79 / 255, blue: 0x85 / 255, alpha: 1)
+    #expect(generator.params["color"] == "#757985")
 }

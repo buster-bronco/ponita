@@ -32,7 +32,7 @@ enum LayerBackdrops {
     private static func hasContent(_ layer: Layer, in stack: LayerStack) -> Bool {
         switch layer.kind {
         case .paint: stack.surfaces[layer.id] != nil
-        case .generator: stack.fills[layer.id] != nil
+        case .generator: layer.generator?.color != nil
         case .group: !(layer.children ?? []).isEmpty
         default: false
         }

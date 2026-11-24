@@ -55,22 +55,6 @@ extension KraArchive {
         else { throw PixelError.malformed("couldn't build image for \(base)") }
         return image
     }
-
-    /// Fill colour of a "color" generator layer (Krita's Fill Layer), if that's what it is.
-    public func fillColor(of layer: Layer, in document: KraDocument) -> CGColor? {
-        guard layer.kind == .generator,
-              let config = try? data(at: "\(document.name)/layers/\(layer.filename).filterconfig"),
-              let text = String(data: config, encoding: .utf8),
-              let hash = text.range(of: "#")
-        else { return nil }
-        let hex = text[hash.upperBound...].prefix { $0.isHexDigit }
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
-        return CGColor(
-            srgbRed: CGFloat((value >> 16) & 0xff) / 255,
-            green: CGFloat((value >> 8) & 0xff) / 255,
-            blue: CGFloat(value & 0xff) / 255,
-            alpha: 1)
-    }
 }
 
 /// a text header, then per tile `x,y,LZF,<size>\n` and `size` bytes whose first byte says

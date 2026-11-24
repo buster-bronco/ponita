@@ -158,7 +158,7 @@ private struct ToggleIcon: View {
     }
 }
 
-private extension Layer.Kind {
+extension Layer.Kind {
     var symbol: String {
         switch self {
         case .paint: "paintbrush"

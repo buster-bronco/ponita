@@ -47,7 +47,8 @@ public struct Layer : Identifiable {
     public var x: Int
     public var y: Int
     public var children: [Layer]?
-
+    /// Generator layers only.
+    public var generator: Generator?
 }
 
 extension [Layer] {
@@ -78,5 +79,51 @@ extension [Layer] {
             if let children = layer.children { ids.formUnion(children.paintableIDs) }
         }
         return ids
+    }
+}
+
+extension Layer {
+    /// A new empty layer with Krita's defaults: visible, opaque, normal blend, every flag off.
+    public init(kind: Kind, name: String, filename: String) {
+        self.init(
+            id: UUID(), name: name, visible: true, kind: kind, opacity: Self.maxOpacity,
+            selected: false, locked: false, compositeOp: "normal", inheritsAlpha: false,
+            alphaLocked: false, passThrough: false, colorLabel: .none, filename: filename,
+            x: 0, y: 0, children: kind == .group ? [] : nil, generator: nil)
+    }
+
+    /// Krita's name prefix for a new layer of `kind`.
+    public static func defaultName(for kind: Kind) -> String {
+        switch kind {
+        case .paint: "Paint Layer"
+        case .group: "Group"
+        case .generator: "Fill Layer"
+        case .adjustment: "Filter Layer"
+        case .clone: "Clone Layer"
+        case .file: "File Layer"
+        case .shape: "Vector Layer"
+        }
+    }
+}
+
+extension [Layer] {
+    /// Every layer in the tree, depth-first.
+    var flattened: [Layer] {
+        flatMap { [$0] + ($0.children?.flattened ?? []) }
+    }
+
+    /// An unused `layerN` entry name, one past the highest in the tree.
+    public var nextFilename: String {
+        "layer\(flattened.compactMap { Int($0.filename.trimmingPrefix("layer")) }.max().map { $0 + 1 } ?? 1)"
+    }
+
+    /// Krita-style default name for a new layer of `kind`, numbered one past the highest
+    /// existing "<prefix> N" in the tree.
+    public func nextName(for kind: Layer.Kind) -> String {
+        let prefix = Layer.defaultName(for: kind) + " "
+        let highest = flattened.compactMap { layer in
+            layer.name.hasPrefix(prefix) ? Int(layer.name.dropFirst(prefix.count)) : nil
+        }.max() ?? 0
+        return prefix + String(highest + 1)
     }
 }

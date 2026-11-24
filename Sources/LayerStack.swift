@@ -7,14 +7,11 @@ struct LayerStack {
     let size: CGSize
     var layers: [Layer]
     /// Pixels of each paint layer that could be decoded.
-    let surfaces: [Layer.ID: PaintSurface]
-    /// Colour of each fill layer.
-    let fills: [Layer.ID: CGColor]
+    private(set) var surfaces: [Layer.ID: PaintSurface]
 
     init(_ kra: KraArchive) throws {
         let doc = try kra.document()
         var surfaces: [Layer.ID: PaintSurface] = [:]
-        var fills: [Layer.ID: CGColor] = [:]
 
         func load(_ layers: [Layer]) {
             for layer in layers {
@@ -23,8 +20,6 @@ struct LayerStack {
                     if let image = try? kra.image(of: layer, in: doc) {
                         surfaces[layer.id] = PaintSurface(image: image)
                     }
-                case .generator:
-                    fills[layer.id] = kra.fillColor(of: layer, in: doc)
                 case .group:
                     load(layer.children ?? [])
                 default:
@@ -37,7 +32,6 @@ struct LayerStack {
         self.size = CGSize(width: doc.width, height: doc.height)
         self.layers = doc.layers
         self.surfaces = surfaces
-        self.fills = fills
     }
 
     /// Where a stroke on layer `id` should land, or nil if Krita wouldn't allow painting there
@@ -50,6 +44,66 @@ struct LayerStack {
     /// Whether strokes on layer `id` must keep its existing transparency.
     func alphaLocked(_ id: Layer.ID?) -> Bool {
         id.flatMap { layers.layer(id: $0) }?.alphaLocked ?? false
+    }
+
+    /// Adds an empty layer the way Krita does: just above `id` in the same parent,
+    /// or at the top of the stack when `id` is nil or missing. Returns the new layer's id.
+    mutating func add(_ kind: Layer.Kind, above id: Layer.ID?, generator: Layer.Generator? = nil) -> Layer.ID {
+        var layer = Layer(kind: kind, name: layers.nextName(for: kind), filename: layers.nextFilename)
+        layer.generator = generator
+        if kind == .paint {
+            surfaces[layer.id] = PaintSurface(size: size)
+        }
+        if !layers.insert(layer, above: id) {
+            layers.insert(layer, at: 0)
+        }
+        return layer.id
+    }
+}
+
+extension [Layer] {
+    /// swaps in `layer` wherever its id is in the tree
+    @discardableResult
+    mutating func replace(_ layer: Layer) -> Bool {
+        for i in indices {
+            if self[i].id == layer.id {
+                self[i] = layer
+                return true
+            }
+            if self[i].children?.replace(layer) == true { return true }
+        }
+        return false
+    }
+
+    /// puts `layer` just above `id` in the same parent; false if `id` isn't in the tree
+    mutating func insert(_ layer: Layer, above id: Layer.ID?) -> Bool {
+        guard let id else { return false }
+        for i in indices {
+            if self[i].id == id {
+                // top of stack first, so above is the same index
+                insert(layer, at: i)
+                return true
+            }
+            if self[i].children?.insert(layer, above: id) == true { return true }
+        }
+        return false
+    }
+
+    /// takes the layer with `id` out of the tree
+    mutating func remove(_ id: Layer.ID) {
+        removeAll { $0.id == id }
+        for i in indices {
+            self[i].children?.remove(id)
+        }
+    }
+
+    /// groups enclosing `id`, outermost first; nil if `id` isn't in the tree
+    func ancestors(of id: Layer.ID) -> [Layer.ID]? {
+        for layer in self {
+            if layer.id == id { return [] }
+            if let path = layer.children?.ancestors(of: id) { return [layer.id] + path }
+        }
+        return nil
     }
 }
 
@@ -92,7 +146,7 @@ struct LayerContent: View {
                 children.compositingGroup()
             }
         case .generator:
-            if let fill = stack.fills[layer.id] {
+            if let fill = layer.generator?.color {
                 Rectangle().fill(Color(cgColor: fill))
             }
         default:

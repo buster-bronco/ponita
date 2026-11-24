@@ -5,10 +5,20 @@ import KraKit
 struct LayerDetail: View {
     @Binding var layer: Layer
     let stack: LayerStack
+    /// opens the generator editor; nil for layers without one
+    var editGenerator: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            LayerThumbnail(layer: layer, stack: stack)
+            if let editGenerator {
+                Button(action: editGenerator) {
+                    LayerThumbnail(layer: layer, stack: stack, isEditable: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit Fill")
+            } else {
+                LayerThumbnail(layer: layer, stack: stack)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 // not focused until tapped
                 TextField("Layer name", text: $layer.name)
@@ -70,6 +80,8 @@ struct LayerThumbnail: View {
 
     let layer: Layer
     let stack: LayerStack
+    /// shows a badge and takes taps
+    var isEditable = false
 
     var body: some View {
         let scale = Self.side / max(stack.size.width, stack.size.height, 1)
@@ -78,11 +90,21 @@ struct LayerThumbnail: View {
             .background(Checkerboard())
             .clipShape(.rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+            // on the image itself, so it sits on its corner for any document shape
+            .overlay(alignment: .bottomTrailing) {
+                if isEditable {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption.weight(.semibold))
+                        .padding(5)
+                        .background(.regularMaterial, in: Circle())
+                        .padding(4)
+                }
+            }
             // fixed box so the name column lines up for any document shape
             // image sits top-leading, flush with the header's eye icon
             .frame(width: Self.side, height: Self.side, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .allowsHitTesting(isEditable)
+            .accessibilityHidden(!isEditable)
     }
 }
 

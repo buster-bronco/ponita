@@ -53,6 +53,18 @@ final class PaintSurface {
         self.size = rect.size
     }
 
+    /// fully transparent, for a new layer
+    convenience init?(size: CGSize) {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil, width: Int(size.width), height: Int(size.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let image = context.makeImage()
+        else { return nil }
+        self.init(image: image)
+    }
+
     // MARK: Stroke API
 
     func begin(at sample: StrokeSample, brush: Brush, erasing: Bool, alphaLocked: Bool = false) {
