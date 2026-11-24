@@ -9,17 +9,23 @@ public struct KraDocument {
     public let height: Int
     /// Top of stack first.
     public let layers: [Layer]
+    /// nil for a file with no animation settings saved.
+    public let animation: Animation?
 }
 
 extension KraArchive {
     public func document() throws -> KraDocument {
         let doc = try AEXMLDocument(xml: try data(at: "maindoc.xml"))
         let image = doc.root["IMAGE"]
+        let name = image.attributes["name"] ?? ""
+        // Krita reads index.xml after maindoc, so it wins when both exist
+        let index = (try? data(at: "\(name)/animation/index.xml")).flatMap { try? AEXMLDocument(xml: $0) }
         return KraDocument(
-            name: image.attributes["name"] ?? "",
+            name: name,
             width: image.attributes["width"].flatMap(Int.init) ?? 0,
             height: image.attributes["height"].flatMap(Int.init) ?? 0,
-            layers: parseLayers(image["layers"], in: image.attributes["name"] ?? ""))
+            layers: parseLayers(image["layers"], in: name),
+            animation: index.flatMap { Animation($0.root) } ?? Animation(image["animation"]))
     }
 
     /// Layer tree from maindoc.xml, top of stack first.
@@ -66,7 +72,10 @@ extension KraArchive {
                 x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
                 y: parsedAttributes["y"].flatMap(Int.init) ?? 0,
                 children: kind == .group ? parseLayers(el["layers"], in: document) : nil,
-                generator: generator
+                generator: generator,
+                keyframes: parsedAttributes["keyframes"].flatMap { file in
+                    (try? data(at: "\(document)/layers/\(file)")).flatMap { try? [Layer.Keyframe](keyframesXML: $0) }
+                }
             )
         }
     }

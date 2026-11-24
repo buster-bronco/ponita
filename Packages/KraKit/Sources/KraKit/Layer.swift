@@ -49,6 +49,9 @@ public struct Layer : Identifiable, Equatable {
     public var children: [Layer]?
     /// Generator layers only.
     public var generator: Generator?
+    /// Animated layers only: the content channel, sorted by time. A fill layer's keyframes
+    /// animate its selection mask (`.pixelselection` entries), not pixels.
+    public var keyframes: [Keyframe]?
 }
 
 extension [Layer] {
@@ -89,7 +92,7 @@ extension Layer {
             id: UUID(), name: name, visible: true, kind: kind, opacity: Self.maxOpacity,
             selected: false, locked: false, compositeOp: "normal", inheritsAlpha: false,
             alphaLocked: false, passThrough: false, colorLabel: .none, filename: filename,
-            x: 0, y: 0, children: kind == .group ? [] : nil, generator: nil)
+            x: 0, y: 0, children: kind == .group ? [] : nil, generator: nil, keyframes: nil)
     }
 
     /// Krita's name prefix for a new layer of `kind`.
