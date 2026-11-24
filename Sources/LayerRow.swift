@@ -45,47 +45,36 @@ struct LayerRowBackground: View {
     let backdrop: CGImage?
     /// document size, for the backdrop's aspect ratio
     let aspect: CGSize
-    /// group-depth indent for card and bar, matching the row content; backdrop stays full-bleed
+    /// group-depth indent for card and bar, matching the row content
     let inset: CGFloat
     let isSelected: Bool
 
+    private static let cornerRadius: CGFloat = 12
+    private let shape = RoundedRectangle(cornerRadius: cornerRadius)
+
     var body: some View {
+        let card = EdgeInsets(top: 3, leading: inset + 4, bottom: 3, trailing: 4)
         ZStack {
             if let backdrop {
+                // full-bleed, or held inside the selection card
                 LayerBackdrop(image: backdrop, aspect: aspect)
+                    .clipShape(.rect(cornerRadius: isSelected ? Self.cornerRadius : 0))
+                    .padding(isSelected ? card : EdgeInsets())
                     .transition(.opacity)
             }
-            RowBackground(isSelected: isSelected, inset: inset)
+            // scrim keeps text legible over the backdrop
+            Color(uiColor: .systemBackground).opacity(0.35)
+            if isSelected {
+                // neutral glass, colour comes from the label bar
+                selection
+                    .padding(card)
+            }
             // part of the block background so it runs unbroken down an open panel
             LabelBar(label: label, isSelected: isSelected)
                 .padding(.vertical, 8)
                 // just inside the selection card's leading edge
                 .padding(.leading, inset + 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-    }
-}
-
-/// drawn over the row's blurred backdrop
-private struct RowBackground: View {
-    static let cornerRadius: CGFloat = 12
-
-    let isSelected: Bool
-    let inset: CGFloat
-    private let shape = RoundedRectangle(cornerRadius: cornerRadius)
-
-    var body: some View {
-        ZStack {
-            // scrim keeps text legible over the backdrop
-            Color(uiColor: .systemBackground).opacity(0.35)
-            if isSelected {
-                // neutral glass, colour comes from the label bar
-                // inset over a full-bleed backdrop so only the card is rounded
-                selection
-                    .padding(.leading, inset + 4)
-                    .padding(.trailing, 4)
-                    .padding(.vertical, 3)
-            }
         }
     }
 
