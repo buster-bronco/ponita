@@ -4,6 +4,8 @@ import SwiftUI
 struct BrushList: View {
     @Binding var brushes: [Brush]
     @Binding var selection: Brush.ID
+    /// the brush whose sheet is open
+    @State private var inspecting: Brush.ID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,6 +25,17 @@ struct BrushList: View {
                 .onTapGesture { selection = brush.id }
                 // same neutral highlight as the layer docker
                 .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
+                // full swipe opens the sheet straight away
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button("Edit Brush", systemImage: "slider.horizontal.3") { inspecting = brush.id }
+                        // swipe buttons fill with the tint, and the list's primary tint is white in dark mode
+                        .tint(.blue)
+                }
+            }
+            .sheet(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
+                if let brush = brushes.first(where: { $0.id == inspecting }) {
+                    BrushDetail(brush: brush, done: { inspecting = nil })
+                }
             }
             if let index = brushes.firstIndex(where: { $0.id == selection }) {
                 Divider()

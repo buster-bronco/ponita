@@ -1,0 +1,75 @@
+import Charts
+import SwiftUI
+
+/// a brush's settings, opened by swiping its row in the picker; read-only for now
+struct BrushDetail: View {
+    let brush: Brush
+    let done: () -> Void
+
+    private static let percent = FloatingPointFormatStyle<CGFloat>.Percent().precision(.fractionLength(0))
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let thumbnail = brush.source.flatMap({ UIImage(data: $0.thumbnail) }) {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 160)
+                        .accessibilityLabel("Preset Thumbnail")
+                        .listRowBackground(Color.clear)
+                }
+                Section("Tip") {
+                    LabeledContent("Size", value: "\(Int(brush.diameter.rounded())) px")
+                    LabeledContent("Opacity", value: brush.opacity.formatted(Self.percent))
+                    LabeledContent("Spacing", value: brush.spacing.formatted(Self.percent))
+                    LabeledContent("Edge", value: brush.edge == .hard ? "Hard" : "Soft")
+                }
+                Section("Pressure") {
+                    CurveGraph(title: "Size", curve: brush.sizeCurve)
+                    CurveGraph(title: "Opacity", curve: brush.opacityCurve)
+                }
+                if let source = brush.source {
+                    Section("Source") {
+                        LabeledContent("Pack", value: source.pack)
+                        LabeledContent("Engine", value: source.engine)
+                    }
+                    if !source.unsupported.isEmpty {
+                        Section {
+                            ForEach(source.unsupported, id: \.self) { Text($0) }
+                        } header: {
+                            Text("Not Painted Yet (WIP)")
+                        }
+                    }
+                }
+            }
+            .navigationTitle(brush.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done)
+                }
+            }
+        }
+    }
+}
+
+/// a pressure curve, both axes 0…1; flat when the setting ignores pressure
+private struct CurveGraph: View {
+    let title: String
+    let curve: Curve
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(title)
+            Chart(Array(curve.points.enumerated()), id: \.offset) { _, point in
+                LineMark(x: .value("Pressure", Double(point.x)), y: .value(title, Double(point.y)))
+            }
+            .chartXScale(domain: 0...1)
+            .chartYScale(domain: 0...1)
+            .frame(height: 100)
+            .accessibilityLabel("\(title) pressure curve")
+        }
+        .padding(.vertical, 4)
+    }
+}

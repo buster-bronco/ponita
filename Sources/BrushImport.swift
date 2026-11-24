@@ -4,15 +4,9 @@ import ImageIO
 import KraKit
 import os
 
-/// A Krita preset translated into a `Brush`, plus what the translation lost.
-struct BrushTranslation {
-    let brush: Brush
-    /// Enabled Krita settings the brush can't express yet (or only approximates).
-    /// Should shrink as the engine learns more of Krita's model.
-    let unsupported: [String]
-}
-
-extension BrushTranslation {
+/// Krita presets translated into brushes. What a translation loses goes in
+/// `source.unsupported`, which should shrink as the engine learns more of Krita's model.
+extension Brush {
     /// Options a preset can switch on that the engine ignores today, by Krita id.
     private static let ignoredOptions = [
         "Ratio", "Rotation", "Scatter", "Spacing", "Mirror", "Softness", "Sharpness",
@@ -22,7 +16,8 @@ extension BrushTranslation {
     /// when a preset was converted, switched on but unused, so check the engine.
     private static let smudgeOptions = ["ColorRate", "SmudgeRate", "SmudgeRadius", "PaintThickness"]
 
-    init(preset: KritaPreset, bundle: KritaBundle?) {
+    /// `pack` names the bundle the preset came from
+    init(preset: KritaPreset, bundle: KritaBundle?, pack: String) {
         var lost: [String] = []
 
         if preset.paintop != "paintbrush" {
@@ -31,7 +26,7 @@ extension BrushTranslation {
 
         // Tip
         var diameter: CGFloat = 20
-        var edge = Brush.Edge.hard
+        var edge = Edge.hard
         let tip = preset.brushTip
         switch tip?.shape {
         case .auto(let mask):
@@ -82,7 +77,7 @@ extension BrushTranslation {
         if preset.bool("PaintOpSettings/isAirbrushing") == true { lost.append("airbrush") }
         if preset.bool("MaskingBrush/Enabled") == true { lost.append("masking brush") }
 
-        brush = Brush(
+        self.init(
             name: preset.name.replacingOccurrences(of: "_", with: " "),
             diameter: max(diameter, 1),
             spacing: tip?.spacing ?? 0.1,
@@ -90,8 +85,9 @@ extension BrushTranslation {
             sizeCurve: size,
             opacity: opacityOption?.strength ?? 1,
             opacityCurve: opacityCurve,
-            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-        unsupported = lost
+            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
+            source: BrushSource(pack: pack, engine: preset.paintop,
+                                thumbnail: preset.thumbnail, unsupported: lost))
     }
 
     /// `alwaysOn` options (Opacity) have no switch in Krita's pixel engine.
@@ -147,16 +143,17 @@ enum BrushLibrary {
     static func load(bundleAt url: URL, tagged tag: String? = nil) -> [Brush] {
         do {
             let bundle = try KritaBundle(url: url)
+            let pack = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
             let paths = bundle.presetPaths.filter { path in
                 tag.map { bundle.tags(at: path).contains($0) } ?? true
             }
             return paths.compactMap { path in
                 do {
-                    let translation = BrushTranslation(preset: try bundle.preset(at: path), bundle: bundle)
-                    if !translation.unsupported.isEmpty {
-                        log.debug("\(translation.brush.name, privacy: .public) loses: \(translation.unsupported.joined(separator: "; "), privacy: .public)")
+                    let brush = Brush(preset: try bundle.preset(at: path), bundle: bundle, pack: pack)
+                    if let lost = brush.source?.unsupported, !lost.isEmpty {
+                        log.debug("\(brush.name, privacy: .public) loses: \(lost.joined(separator: "; "), privacy: .public)")
                     }
-                    return translation.brush
+                    return brush
                 } catch {
                     log.error("Skipped \(path, privacy: .public): \(error, privacy: .public)")
                     return nil

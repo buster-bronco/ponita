@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Maps a 0…1 sensor value (pressure) to a 0…1 output, Krita-style.
 /// Piecewise-linear between control points; Krita uses a spline, close enough for now.
@@ -31,6 +32,18 @@ struct Curve: Sendable {
     }
 }
 
+/// the Krita preset an imported brush came from
+struct BrushSource: Sendable {
+    /// bundle file name, like "Essential Brushes"
+    let pack: String
+    /// Krita paintop id
+    let engine: String
+    /// the preset's own PNG
+    let thumbnail: Data
+    /// enabled Krita settings the engine can't paint yet
+    let unsupported: [String]
+}
+
 /// A round brush tip. Has no erase flag: erasing is a stroke-time mode,
 /// so any brush can erase with its own shape.
 struct Brush: Sendable, Identifiable {
@@ -50,6 +63,8 @@ struct Brush: Sendable, Identifiable {
     /// Pressure shape of the opacity, 0…1; multiplied by `opacity`.
     var opacityCurve: Curve
     var color: CGColor
+    /// nil for brushes not imported from a preset
+    var source: BrushSource? = nil
 
     /// Used only if the shipped brush pack fails to load (see `BrushLibrary`).
     static let fallback = Brush(
