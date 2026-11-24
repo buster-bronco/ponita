@@ -1,0 +1,170 @@
+import SwiftUI
+import KraKit
+
+/// fold-out under the selected layer: thumbnail, name, label, opacity, blend mode
+struct LayerDetail: View {
+    @Binding var layer: Layer
+    let stack: LayerStack
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            LayerThumbnail(layer: layer, stack: stack)
+            VStack(alignment: .leading, spacing: 10) {
+                // not focused until tapped
+                TextField("Layer name", text: $layer.name)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.done)
+                ColorLabelPicker(selection: $layer.colorLabel)
+                SliderRow(title: "Opacity", value: opacity, range: 0...1,
+                          text: layer.opacityFraction.formatted(.percent.precision(.fractionLength(0))))
+                // .kra ignores a pass-through group's blend mode
+                if !layer.passThrough {
+                    BlendModePicker(op: $layer.compositeOp)
+                }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var opacity: Binding<CGFloat> {
+        Binding {
+            CGFloat(layer.opacityFraction)
+        } set: {
+            layer.opacity = UInt8((min(max($0, 0), 1) * CGFloat(Layer.maxOpacity)).rounded())
+        }
+    }
+}
+
+/// blend modes
+private struct BlendModePicker: View {
+    /// .kra composite op ids, in menu order
+    static let ops = ["normal", "multiply", "screen"]
+
+    @Binding var op: String
+
+    var body: some View {
+        HStack {
+            // SliderRow title width so controls line up
+            Text("Blend")
+                .frame(width: 64, alignment: .leading)
+            Picker("Blend Mode", selection: $op) {
+                // a mode from the file that isn't offered still shows
+                ForEach(Self.ops.contains(op) ? Self.ops : Self.ops + [op], id: \.self) { op in
+                    Text(Self.name(op)).tag(op)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            Spacer()
+        }
+    }
+
+    /// display name for an op id: "soft_light" to "Soft Light"
+    static func name(_ op: String) -> String {
+        op.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+struct LayerThumbnail: View {
+    static let side: CGFloat = 96
+
+    let layer: Layer
+    let stack: LayerStack
+
+    var body: some View {
+        let scale = Self.side / max(stack.size.width, stack.size.height, 1)
+        LayerContent(layer: layer, stack: stack)
+            .frame(width: stack.size.width * scale, height: stack.size.height * scale)
+            .background(Checkerboard())
+            .clipShape(.rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+            // fixed box so the name column lines up for any document shape
+            // image sits top-leading, flush with the header's eye icon
+            .frame(width: Self.side, height: Self.side, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// transparency pattern behind thumbnails
+private struct Checkerboard: View {
+    var square: CGFloat = 6
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            var dark = Path()
+            let rows = Int((size.height / square).rounded(.up))
+            let cols = Int((size.width / square).rounded(.up))
+            for row in 0..<rows {
+                for col in 0..<cols where (row + col).isMultiple(of: 2) {
+                    dark.addRect(CGRect(x: CGFloat(col) * square, y: CGFloat(row) * square,
+                                        width: square, height: square))
+                }
+            }
+            context.fill(dark, with: .color(Color(white: 0.85)))
+        }
+    }
+}
+
+private struct ColorLabelPicker: View {
+    @Binding var selection: Layer.ColorLabel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Layer.ColorLabel.allCases) { label in
+                Button {
+                    selection = label
+                } label: {
+                    swatch(label)
+                        .frame(width: 24, height: 24)
+                        .padding(3)
+                        .overlay {
+                            if label == selection { Circle().strokeBorder(.primary, lineWidth: 2) }
+                        }
+                        .contentShape(Circle())
+                }
+                // borderless so only the swatch reacts
+                .buttonStyle(.borderless)
+                .accessibilityLabel(label.name)
+                .accessibilityAddTraits(label == selection ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func swatch(_ label: Layer.ColorLabel) -> some View {
+        if let color = label.color {
+            Circle().fill(color)
+        } else {
+            Image(systemName: "circle.slash")
+                .resizable()
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+extension Layer.ColorLabel {
+    /// .kra label colours (KisNodeViewColorScheme), nil for no label
+    var color: Color? {
+        let rgb: (Double, Double, Double)? = switch self {
+        case .none: nil
+        case .blue: (91, 173, 220)
+        case .green: (151, 202, 63)
+        case .yellow: (247, 229, 61)
+        case .orange: (255, 170, 63)
+        case .brown: (177, 102, 63)
+        case .red: (238, 50, 51)
+        case .purple: (191, 106, 209)
+        case .grey: (118, 119, 114)
+        }
+        return rgb.map { Color(red: $0.0 / 255, green: $0.1 / 255, blue: $0.2 / 255) }
+    }
+
+    var name: String {
+        switch self {
+        case .none: "No Label"
+        default: "\(self)".capitalized
+        }
+    }
+}

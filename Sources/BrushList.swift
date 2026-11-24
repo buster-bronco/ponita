@@ -62,7 +62,7 @@ private struct BrushControls: View {
     }
 }
 
-private struct SliderRow: View {
+struct SliderRow: View {
     let title: String
     @Binding var value: CGFloat
     let range: ClosedRange<CGFloat>
