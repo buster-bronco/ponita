@@ -14,6 +14,12 @@ struct LayerList: View {
     @State private var expanded: Layer.ID?
     /// Groups showing their children.
     @State private var openGroups: Set<Layer.ID> = []
+    /// Blurred render of each layer, behind its row. Rebuilt each time the docker opens.
+    @State private var backdrops: [Layer.ID: CGImage] = [:]
+    /// Measured on the selected layer, for laying the backdrop across header and panel.
+    @State private var headerHeight: CGFloat = 44
+    /// Seeded with the expected size so the first expand doesn't jump.
+    @State private var panelHeight: CGFloat = LayerThumbnail.side + 16
 
     var body: some View {
         // panel can be its own row
@@ -25,13 +31,9 @@ struct LayerList: View {
             Group {
                 if row.isPanel {
                     LayerProperties(layer: layer, stack: stack)
-                        .listRowSeparator(.hidden, edges: .top)
                 } else {
                     LayerHeader(layer: layer, isSelected: isSelected,
                                 isOpen: row.layer.children == nil ? nil : isOpen(row.layer.id))
-                        // header and panel read as one block
-                        .listRowSeparator(expanded == row.layer.id ? .hidden : .automatic,
-                                          edges: .bottom)
                 }
             }
             .padding(.leading, CGFloat(row.depth) * Self.indent)
@@ -39,18 +41,51 @@ struct LayerList: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard isSelected else { return }
+                if row.isPanel { panelHeight = height } else { headerHeight = height }
+            }
             // Drawn in the row rather than with listRowBackground, which List doesn't
             // re-apply when only the background's properties change, leaving it stale.
-            .background {
-                RowBackground(label: layer.wrappedValue.colorLabel, isSelected: isSelected)
+            // With the panel open, header and panel each draw the whole block's background,
+            // pinned to their own edge, and the cell clips it. Both halves come from the one
+            // shape, so the glass has no rim or seam where the rows meet.
+            .background(alignment: row.isPanel ? .bottom : .top) {
+                ZStack {
+                    if let image = backdrops[row.layer.id] {
+                        LayerBackdrop(image: image, aspect: stack.size)
+                            .transition(.opacity)
+                    }
+                    RowBackground(isSelected: isSelected)
+                    // Part of the block background, so it runs unbroken down an open panel.
+                    LabelBar(label: layer.wrappedValue.colorLabel, isSelected: isSelected)
+                        .padding(.vertical, 8)
+                        // in the row's leading gutter, stepping in with group depth
+                        .padding(.leading, CGFloat(row.depth) * Self.indent + 6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                }
+                .frame(height: expanded == row.layer.id ? headerHeight + panelHeight : nil)
             }
             .contentShape(Rectangle())
             // panel rows only pass taps through to their own controls
             .gesture(TapGesture().onEnded { tap(row.layer.id) },
                      including: row.isPanel ? .subviews : .all)
             .listRowInsets(EdgeInsets())
+            // header and panel read as one block; only takes effect on the row's outermost view
+            .listRowSeparator(row.isPanel || expanded == row.layer.id ? .hidden : .automatic,
+                              edges: row.isPanel ? .top : .bottom)
+            // so the popover's glass shows where a row has no backdrop
+            .listRowBackground(Color.clear)
         }
+        .scrollContentBackground(.hidden)
+        // Cells no taller than the rows, so backgrounds fill them: no gaps between rows,
+        // and header and panel heights match their cells for the block's two halves to line up.
+        .environment(\.defaultMinListRowHeight, 44)
         .tint(.primary)
+        .task {
+            let rendered = LayerBackdrops.render(layers, stack: stack)
+            withAnimation(.easeOut(duration: 0.25)) { backdrops = rendered }
+        }
     }
 
     /// Visible rows, depth-first: each layer's header, its panel if open, then its
@@ -167,22 +202,63 @@ private struct LayerHeader: View {
     }
 }
 
+/// Drawn over the row's blurred backdrop.
 private struct RowBackground: View {
+    static let cornerRadius: CGFloat = 12
+
+    let isSelected: Bool
+    private let shape = RoundedRectangle(cornerRadius: cornerRadius)
+
+    var body: some View {
+        ZStack {
+            // scrim keeps text legible over the backdrop, which is never label-tinted
+            Color(uiColor: .systemBackground).opacity(0.35)
+            if isSelected {
+                // Neutral glass; the label bar carries the colour. Inset over a full-bleed
+                // backdrop, so the cell stays square like its neighbours and only the card
+                // is rounded, with nothing behind its corners but the layer's own pixels.
+                selection
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+            }
+        }
+    }
+
+    /// Glass drawn rather than sampled: the backdrop is already blurred, and a real
+    /// glass or material re-blurs past the cell's clip, bleeding a line in where an
+    /// open header and panel meet. One shape spans both, so the sheen runs on unbroken
+    /// and the rim only shows on the card's outer edge.
+    private var selection: some View {
+        shape
+            .fill(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.08)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // specular rim, brightest along the top edge as if lit from above
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.12)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1)
+            }
+    }
+}
+
+/// The only place a layer's colour label shows, so it never tints the layer's preview.
+/// Every row has one, so unlabeled layers get a faint neutral bar.
+private struct LabelBar: View {
     let label: Layer.ColorLabel
     let isSelected: Bool
 
     var body: some View {
-        if isSelected {
-            // neutral gray so the highlight never competes with the label colour,
-            // which stays visible as a stripe
-            Color(uiColor: .systemGray2)
-                .overlay(alignment: .leading) {
-                    if let color = label.color { color.frame(width: 5) }
-                }
-        } else if let color = label.color {
-            // translucent over the system row background, so glass still shows through
-            color.opacity(0.45)
-        }
+        // Labels stay at full strength so the colour reads true over any backdrop;
+        // selection shows as weight and a glow instead.
+        let color = label.color ?? Color.primary.opacity(isSelected ? 0.5 : 0.2)
+        Capsule()
+            .fill(color)
+            .frame(width: isSelected ? 6 : 3)
+            .shadow(color: isSelected ? (label.color ?? .clear).opacity(0.7) : .clear, radius: 4)
+            .animation(.snappy, value: isSelected)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -219,8 +295,9 @@ private struct LayerThumbnail: View {
             .background(Checkerboard())
             .clipShape(.rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            // fixed box so the name column lines up whatever the document's shape
-            .frame(width: Self.side, height: Self.side)
+            // Fixed box so the name column lines up whatever the document's shape; the image
+            // sits in its top-leading corner, flush with the header's eye icon above.
+            .frame(width: Self.side, height: Self.side, alignment: .topLeading)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
