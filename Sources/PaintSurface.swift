@@ -31,6 +31,8 @@ final class PaintSurface {
         let erasing: Bool
         /// Only recolour pixels that are already there, keeping their alpha.
         let alphaLocked: Bool
+        /// dabs only land inside this, like the marquee's selection
+        let clip: CGPath?
         let gradient: CGGradient
         /// How many dabs' worth of coverage stack up on the stroke's centre line.
         let overlap: CGFloat
@@ -78,14 +80,15 @@ final class PaintSurface {
 
     // MARK: Stroke API
 
-    func begin(at sample: StrokeSample, brush: Brush, erasing: Bool, alphaLocked: Bool = false) {
+    func begin(at sample: StrokeSample, brush: Brush, erasing: Bool, alphaLocked: Bool = false,
+               clip: CGPath? = nil) {
         // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
         guard !(erasing && alphaLocked),
               let gradient = Self.softGradient(color: brush.color, in: context.colorSpace)
         else { return }
 
         var stroke = Stroke(brush: brush, erasing: erasing, alphaLocked: alphaLocked,
-                            gradient: gradient,
+                            clip: clip, gradient: gradient,
                             overlap: Self.overlap(of: brush), before: snapshot,
                             last: sample, untilNextDab: 0)
         stamp(sample, stroke: &stroke)
@@ -108,7 +111,8 @@ final class PaintSurface {
     func end() -> PixelTile? {
         defer { stroke = nil }
         guard let stroke else { return nil }
-        let rect = stroke.dirty.integral.intersection(CGRect(origin: .zero, size: size))
+        let rect = stroke.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
+            .integral.intersection(CGRect(origin: .zero, size: size))
         guard !rect.isEmpty, let before = stroke.before.cropping(to: rect),
               let space = context.colorSpace
         else { return nil }
@@ -195,6 +199,10 @@ final class PaintSurface {
 
         context.saveGState()
         defer { context.restoreGState() }
+        if let clip = stroke.clip {
+            context.addPath(clip)
+            context.clip()
+        }
         // Source-atop keeps the destination's alpha exactly and only tints what's there.
         context.setBlendMode(stroke.erasing ? .destinationOut
                              : stroke.alphaLocked ? .sourceAtop : .normal)

@@ -1,3 +1,4 @@
+import CoreGraphics
 import KraKit
 import Observation
 
@@ -7,6 +8,8 @@ final class Document {
     var stack: LayerStack
     /// not an undo step itself; layer tree edits restore it with the tree
     var selection: Layer.ID?
+    /// the marquee's selected area in image pixels, changed through `select`
+    var selectionArea: CGPath?
     private(set) var history = History()
 
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
@@ -35,6 +38,13 @@ final class Document {
     /// for changes made outside the layer tree, like brush strokes
     func record(_ command: any Command) {
         history.record(command)
+    }
+
+    /// replaces the selection area as one undo step
+    func select(_ area: CGPath?) {
+        guard area != selectionArea else { return }
+        record(SelectionEdit(before: selectionArea, after: area))
+        selectionArea = area
     }
 
     // MARK: layer tree edits

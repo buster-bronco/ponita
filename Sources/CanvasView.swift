@@ -2,7 +2,10 @@ import SwiftUI
 import KraKit
 
 struct CanvasView: View {
+    enum Tool { case brush, marquee }
+
     @State private var showingLayers = false
+    @State private var tool = Tool.brush
 
     let url: URL // currently open file
     @State private var document: Document?
@@ -18,6 +21,15 @@ struct CanvasView: View {
     @State private var erasing = false
     /// The layer the current stroke is painting on; nil while not painting.
     @State private var strokeTarget: PaintSurface?
+
+    // selecting
+    @State private var selectionMode = SelectionMode.add
+    /// points of the lasso being drawn, in image pixels; empty while not drawing one
+    @State private var lasso: [CGPoint] = []
+
+    /// a stroke or lasso is underway
+    private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty }
+
     /// On-screen size of the canvas before zoom/rotate/pan.
     @State private var viewSize: CGSize = .zero
 
@@ -58,29 +70,50 @@ struct CanvasView: View {
             navigate { _ in }
         }
         .contentShape(Rectangle())
+        // an overlay, so showing it doesn't resize the container and move the canvas
+        .overlay(alignment: .bottom) {
+            if let document, tool == .marquee {
+                MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
+                               deselect: { document.select(nil) })
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .tint(.primary)
+                    .padding(.bottom, 16)
+            }
+        }
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .toolbar {
             if let document {
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
-                    .disabled(!document.canUndo || strokeTarget != nil)
+                    .disabled(!document.canUndo || drawing)
                     .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
                 Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!document.canRedo || strokeTarget != nil)
+                    .disabled(!document.canRedo || drawing)
                     .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
             }
             Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
                 withAnimation(.snappy) { transform = ViewTransform() }
             }
-            Button("Brush", systemImage: "paintbrush.pointed") { showingBrushes.toggle() }
+            // presets open from the brush once it's the active tool
+            Button("Brush", systemImage: tool == .brush && !erasing ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
+                if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
+            }
                 .popover(isPresented: $showingBrushes) {
                     BrushList(brushes: $brushes, selection: $brushID)
                         .frame(minWidth: 500, minHeight: 400)
                         .presentationCompactAdaptation(.popover)
                 }
-            Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
+            Button("Eraser", systemImage: tool == .brush && erasing ? "eraser.fill" : "eraser") {
+                if tool == .brush { erasing.toggle() } else { tool = .brush; erasing = true }
+            }
+            Toggle("Marquee", systemImage: "lasso", isOn: Binding(
+                get: { tool == .marquee },
+                set: { tool = $0 ? .marquee : .brush }))
+                .toggleStyle(.button)
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
                     if let document {
@@ -109,6 +142,10 @@ struct CanvasView: View {
             // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
             LayerStackView(layers: stack.layers, stack: stack)
                 .compositingGroup()
+            if document.selectionArea != nil || !lasso.isEmpty {
+                SelectionOutline(area: document.selectionArea, lasso: lasso,
+                                 imageSize: stack.size, zoom: transform.zoom)
+            }
         }
         .aspectRatio(stack.size, contentMode: .fit)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewSize = $0 }
@@ -119,18 +156,38 @@ struct CanvasView: View {
                 return CGPoint(x: p.x * stack.size.width / viewSize.width,
                                y: p.y * stack.size.height / viewSize.height)
             },
-            onBegin: {
-                strokeTarget = document.stack.paintTarget(for: document.selection)
-                strokeTarget?.begin(at: $0, brush: brush, erasing: erasing,
-                                    alphaLocked: document.stack.alphaLocked(document.selection))
+            onBegin: { sample in
+                switch tool {
+                case .brush:
+                    strokeTarget = document.stack.paintTarget(for: document.selection)
+                    strokeTarget?.begin(at: sample, brush: brush, erasing: erasing,
+                                        alphaLocked: document.stack.alphaLocked(document.selection),
+                                        clip: document.selectionArea)
+                case .marquee:
+                    lasso = [sample.point]
+                }
             },
-            onExtend: { strokeTarget?.extend(to: $0) },
+            onExtend: { samples in
+                strokeTarget?.extend(to: samples)
+                guard !lasso.isEmpty, viewSize.width > 0 else { return }
+                // about a screen point apart, so the path stays light at any zoom
+                let spacing = stack.size.width / (viewSize.width * transform.zoom)
+                for sample in samples {
+                    guard let last = lasso.last,
+                          hypot(sample.point.x - last.x, sample.point.y - last.y) >= spacing else { continue }
+                    lasso.append(sample.point)
+                }
+            },
             onEnd: {
                 // a cancelled stroke stays painted too, so it's recorded the same way
                 if let surface = strokeTarget, let tile = surface.end() {
                     document.record(StrokeEdit(surface: surface, tile: tile))
                 }
                 strokeTarget = nil
+                if !lasso.isEmpty {
+                    document.select(selectionMode.apply(lasso, to: document.selectionArea))
+                    lasso = []
+                }
             }))
         .rotationEffect(transform.angle)
         .scaleEffect(transform.zoom)
