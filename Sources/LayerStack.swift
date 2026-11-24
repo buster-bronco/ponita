@@ -63,15 +63,21 @@ struct LayerStackView: View {
         ZStack {
             // Krita lists layers top first; ZStack draws its first child at the bottom.
             ForEach(layers.reversed().filter(\.visible)) { layer in
-                content(of: layer)
+                LayerContent(layer: layer, stack: stack)
                     .opacity(layer.opacityFraction)
                     .blendMode(layer.inheritsAlpha ? .sourceAtop : BlendMode(krita: layer.compositeOp))
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func content(of layer: Layer) -> some View {
+/// One layer's own pixels, ignoring its visibility, opacity and blend mode.
+/// Also used for layer thumbnails.
+struct LayerContent: View {
+    let layer: Layer
+    let stack: LayerStack
+
+    var body: some View {
         switch layer.kind {
         case .paint:
             if let surface = stack.surfaces[layer.id] {

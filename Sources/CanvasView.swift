@@ -74,7 +74,7 @@ struct CanvasView: View {
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
                     if let stack = Binding($stack) {
-                        LayerList(layers: stack.layers, selection: $selectedLayer)
+                        LayerList(layers: stack.layers, stack: stack.wrappedValue, selection: $selectedLayer)
                             .frame(minWidth: 500, minHeight: 600)
                             .presentationCompactAdaptation(.popover)
                     }
