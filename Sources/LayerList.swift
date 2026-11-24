@@ -75,6 +75,8 @@ struct LayerList: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if !row.isPanel {
                     Button("Delete", systemImage: "trash", role: .destructive) { delete(row.layer.id) }
+                        // swipe buttons fill with the tint, and the list's primary tint is white in dark mode
+                        .tint(.red)
                 }
             }
         }
