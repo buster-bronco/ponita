@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Layer : Identifiable {
+public struct Layer : Identifiable, Equatable {
     public static let maxOpacity: UInt8 = .max
 
     public enum Kind : String {

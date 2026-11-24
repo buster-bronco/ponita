@@ -2,11 +2,10 @@ import SwiftUI
 import KraKit
 
 struct CanvasView: View {
-    @State private var selectedLayer: Layer.ID?
     @State private var showingLayers = false
 
     let url: URL // currently open file
-    @State private var stack: LayerStack?
+    @State private var document: Document?
     @State private var message = "Loading…"
 
     // painting
@@ -31,8 +30,8 @@ struct CanvasView: View {
 
     /// Fit size × minSize up to one image pixel spanning ~32 points.
     private var zoomLimits: ClosedRange<CGFloat> {
-        guard let stack, viewSize.width > 0 else { return minSize...32 }
-        return minSize...max(1, 32 * stack.size.width / viewSize.width)
+        guard let document, viewSize.width > 0 else { return minSize...32 }
+        return minSize...max(1, 32 * document.stack.size.width / viewSize.width)
     }
 
     /// A point in the container's local space, relative to its center.
@@ -47,8 +46,8 @@ struct CanvasView: View {
 
     var body: some View {
         Group {
-            if let stack {
-                canvas(stack)
+            if let document {
+                canvas(document)
             } else {
                 Text(message)
             }
@@ -61,6 +60,17 @@ struct CanvasView: View {
         .contentShape(Rectangle())
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .toolbar {
+            if let document {
+                Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
+                    .keyboardShortcut("z")
+                    // mid-stroke, undo would swap pixels under the brush
+                    .disabled(!document.canUndo || strokeTarget != nil)
+                    .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
+                Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!document.canRedo || strokeTarget != nil)
+                    .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
+            }
             Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
                 withAnimation(.snappy) { transform = ViewTransform() }
             }
@@ -73,8 +83,9 @@ struct CanvasView: View {
             Button("Eraser", systemImage: erasing ? "eraser.fill" : "eraser") { erasing.toggle() }
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
-                    if let stack = Binding($stack) {
-                        LayerList(stack: stack, fillColor: brush.color, selection: $selectedLayer)
+                    if let document {
+                        LayerList(fillColor: brush.color)
+                            .environment(document)
                             .frame(minWidth: 500, minHeight: 600)
                             .presentationCompactAdaptation(.popover)
                     }
@@ -91,8 +102,9 @@ struct CanvasView: View {
         .task(id: url) { load() }
     }
 
-    private func canvas(_ stack: LayerStack) -> some View {
-        ZStack {
+    private func canvas(_ document: Document) -> some View {
+        let stack = document.stack
+        return ZStack {
             Checkerboard()
             // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
             LayerStackView(layers: stack.layers, stack: stack)
@@ -108,13 +120,16 @@ struct CanvasView: View {
                                y: p.y * stack.size.height / viewSize.height)
             },
             onBegin: {
-                strokeTarget = stack.paintTarget(for: selectedLayer)
+                strokeTarget = document.stack.paintTarget(for: document.selection)
                 strokeTarget?.begin(at: $0, brush: brush, erasing: erasing,
-                                    alphaLocked: stack.alphaLocked(selectedLayer))
+                                    alphaLocked: document.stack.alphaLocked(document.selection))
             },
             onExtend: { strokeTarget?.extend(to: $0) },
             onEnd: {
-                strokeTarget?.end()
+                // a cancelled stroke stays painted too, so it's recorded the same way
+                if let surface = strokeTarget, let tile = surface.end() {
+                    document.record(StrokeEdit(surface: surface, tile: tile))
+                }
                 strokeTarget = nil
             }))
         .rotationEffect(transform.angle)
@@ -125,8 +140,7 @@ struct CanvasView: View {
     private func load() {
         do {
             let stack = try LayerStack(KraArchive(url: url))
-            self.stack = stack
-            selectedLayer = stack.layers.selectedID
+            document = Document(stack: stack, selection: stack.layers.selectedID)
         } catch {
             message = "Couldn't open: \(error)"
         }

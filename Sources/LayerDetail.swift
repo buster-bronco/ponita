@@ -3,10 +3,12 @@ import KraKit
 
 /// fold-out under the selected layer: thumbnail, name, label, opacity, blend mode
 struct LayerDetail: View {
+    @Environment(Document.self) private var document
     @Binding var layer: Layer
     let stack: LayerStack
     /// opens the generator editor; nil for layers without one
     var editGenerator: (() -> Void)?
+    @FocusState private var naming: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -24,9 +26,18 @@ struct LayerDetail: View {
                 TextField("Layer name", text: $layer.name)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.done)
+                    // every keystroke until the field lets go is one rename
+                    .focused($naming)
+                    .onChange(of: naming) {
+                        if naming { document.beginEdit("Rename") } else { document.commitEdit() }
+                    }
+                    .onDisappear { if naming { document.commitEdit() } }
                 ColorLabelPicker(selection: $layer.colorLabel)
+                // one drag is one opacity change
                 SliderRow(title: "Opacity", value: opacity, range: 0...1,
-                          text: layer.opacityFraction.formatted(.percent.precision(.fractionLength(0))))
+                          text: layer.opacityFraction.formatted(.percent.precision(.fractionLength(0)))) {
+                    if $0 { document.beginEdit("Opacity") } else { document.commitEdit() }
+                }
                 // .kra ignores a pass-through group's blend mode
                 if !layer.passThrough {
                     BlendModePicker(op: $layer.compositeOp)

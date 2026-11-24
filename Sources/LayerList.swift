@@ -6,10 +6,9 @@ struct LayerList: View {
     /// per level of group nesting
     static let indent: CGFloat = 20
 
-    @Binding var stack: LayerStack
+    @Environment(Document.self) private var document
     /// colour for new fill layers, like Krita's foreground colour
     let fillColor: CGColor
-    @Binding var selection: Layer.ID?
     /// layer whose detail panel is open
     @State private var expanded: Layer.ID?
     /// groups showing their children
@@ -25,16 +24,17 @@ struct LayerList: View {
 
     var body: some View {
         // panel is its own row: header never resizes, panel animates in and out under it
+        let stack = document.stack
         List(rows) { row in
-            let isSelected = row.layer.id == selection
+            let isSelected = row.layer.id == document.selection
             let layer = binding(for: row.layer)
             // content, selection card and label bar all step in by this
             let inset = CGFloat(row.depth) * Self.indent
             Group {
                 if row.isPanel {
                     LayerDetail(layer: layer, stack: stack, editGenerator: row.layer.kind == .generator ? {
-                        editingGenerator = GeneratorEdit(id: row.layer.id, original: row.layer.generator,
-                                                         previousSelection: selection)
+                        document.beginEdit("Fill")
+                        editingGenerator = GeneratorEdit(id: row.layer.id, isNew: false)
                     } : nil)
                 } else {
                     LayerHeader(layer: layer, isSelected: isSelected,
@@ -97,10 +97,16 @@ struct LayerList: View {
         .sheet(item: $editingGenerator) { edit in
             GeneratorEditor(
                 generator: generator(of: edit.id),
-                title: edit.original == nil ? "New Fill Layer" : "Fill Layer",
-                cancel: { cancel(edit) },
+                title: edit.isNew ? "New Fill Layer" : "Fill Layer",
+                cancel: {
+                    // drops a layer the add menu just made, along with its selection
+                    withAnimation(.snappy) { document.cancelEdit() }
+                    editingGenerator = nil
+                },
                 done: {
+                    document.commitEdit()
                     // groups around the layer draw it into their backdrops too
+                    let stack = document.stack
                     let ids = (stack.layers.ancestors(of: edit.id) ?? []) + [edit.id]
                     let rendered = ids.map { id in
                         stack.layers.layer(id: id).flatMap { LayerBackdrops.render($0, stack: stack) }
@@ -115,6 +121,8 @@ struct LayerList: View {
             let rendered = LayerBackdrops.render(stack.layers, stack: stack)
             withAnimation(.easeOut(duration: 0.25)) { backdrops = rendered }
         }
+        // a rename still in progress when the docker closes
+        .onDisappear { document.commitEdit() }
     }
 
     /// visible rows depth-first: header, panel if open, then children of open groups
@@ -131,26 +139,37 @@ struct LayerList: View {
                 }
             }
         }
-        add(stack.layers, depth: 0)
+        add(document.stack.layers, depth: 0)
         return rows
     }
 
-    /// looked up by id
+    /// looked up by id; each change is an undo step named for what changed
     private func binding(for layer: Layer) -> Binding<Layer> {
-        Binding(
-            get: { stack.layers.layer(id: layer.id) ?? layer },
-            set: { stack.layers.replace($0) }
-        )
+        Binding {
+            document.stack.layers.layer(id: layer.id) ?? layer
+        } set: { new in
+            let old = document.stack.layers.layer(id: layer.id) ?? layer
+            let name = old.visible != new.visible ? "Visibility"
+                : old.locked != new.locked ? "Lock"
+                : old.inheritsAlpha != new.inheritsAlpha ? "Inherit Alpha"
+                : old.alphaLocked != new.alphaLocked ? "Alpha Lock"
+                : old.colorLabel != new.colorLabel ? "Color Label"
+                : old.compositeOp != new.compositeOp ? "Blend Mode"
+                : old.opacity != new.opacity ? "Opacity"
+                : old.name != new.name ? "Rename"
+                : "Layer Properties"
+            document.edit(name) { document.stack.layers.replace(new) }
+        }
     }
 
     /// looked up by id; reads a default once the layer is gone so a closing sheet can still draw
     private func generator(of id: Layer.ID) -> Binding<Layer.Generator> {
         Binding {
-            stack.layers.layer(id: id)?.generator ?? .color(fillColor)
+            document.stack.layers.layer(id: id)?.generator ?? .color(fillColor)
         } set: { generator in
-            guard var layer = stack.layers.layer(id: id) else { return }
+            guard var layer = document.stack.layers.layer(id: id) else { return }
             layer.generator = generator
-            stack.layers.replace(layer)
+            document.edit("Fill") { document.stack.layers.replace(layer) }
         }
     }
 
@@ -163,32 +182,23 @@ struct LayerList: View {
     }
 
     /// adds above the selection, selects the new layer and opens the groups around it
-    /// a fill layer goes straight into the generator editor, like Krita's new fill layer dialog
+    /// a fill layer goes straight into the generator editor, like Krita's new fill layer dialog,
+    /// and only becomes an undo step when the editor is done
     private func add(_ kind: Layer.Kind) {
-        let previousSelection = selection
+        if kind == .generator { document.beginEdit("Add Fill Layer") }
         withAnimation(.snappy) {
-            let id = stack.add(kind, above: selection,
-                               generator: kind == .generator ? .color(fillColor) : nil)
-            openGroups.formUnion(stack.layers.ancestors(of: id) ?? [])
-            selection = id
+            let id = document.edit("Add Layer") {
+                let id = document.stack.add(kind, above: document.selection,
+                                            generator: kind == .generator ? .color(fillColor) : nil)
+                document.selection = id
+                return id
+            }
+            openGroups.formUnion(document.stack.layers.ancestors(of: id) ?? [])
             expanded = nil
             if kind == .generator {
-                editingGenerator = GeneratorEdit(id: id, original: nil, previousSelection: previousSelection)
+                editingGenerator = GeneratorEdit(id: id, isNew: true)
             }
         }
-    }
-
-    /// puts back the generator, or removes a layer the add menu just made
-    private func cancel(_ edit: GeneratorEdit) {
-        if let original = edit.original {
-            generator(of: edit.id).wrappedValue = original
-        } else {
-            withAnimation(.snappy) {
-                stack.remove(edit.id)
-                selection = edit.previousSelection
-            }
-        }
-        editingGenerator = nil
     }
 
     /// removes a layer and everything in it
@@ -196,27 +206,30 @@ struct LayerList: View {
     /// else the one above, else the parent
     private func delete(_ id: Layer.ID) {
         withAnimation(.snappy) {
-            if let selected = selection,
-               selected == id || stack.layers.ancestors(of: selected)?.contains(id) == true {
-                let parent = stack.layers.ancestors(of: id)?.last
-                let siblings = parent.flatMap { stack.layers.layer(id: $0)?.children } ?? stack.layers
-                let index = siblings.firstIndex { $0.id == id } ?? 0
-                let rest = siblings.filter { $0.id != id }
-                // top first, so the layer below now sits at the deleted layer's index
-                selection = rest.indices.contains(index) ? rest[index].id : rest.last?.id ?? parent
-                expanded = nil
+            document.edit("Delete Layer") {
+                let layers = document.stack.layers
+                if let selected = document.selection,
+                   selected == id || layers.ancestors(of: selected)?.contains(id) == true {
+                    let parent = layers.ancestors(of: id)?.last
+                    let siblings = parent.flatMap { layers.layer(id: $0)?.children } ?? layers
+                    let index = siblings.firstIndex { $0.id == id } ?? 0
+                    let rest = siblings.filter { $0.id != id }
+                    // top first, so the layer below now sits at the deleted layer's index
+                    document.selection = rest.indices.contains(index) ? rest[index].id : rest.last?.id ?? parent
+                    expanded = nil
+                }
+                document.stack.remove(id)
             }
-            stack.remove(id)
         }
     }
 
     /// tapping the selected layer toggles its detail panel
     /// tapping another layer selects it
     private func tap(_ id: Layer.ID) {
-        if id == selection {
+        if id == document.selection {
             withAnimation(.snappy) { expanded = expanded == id ? nil : id }
         } else {
-            selection = id
+            document.selection = id
             expanded = nil
         }
     }
@@ -239,9 +252,8 @@ private struct Row: Identifiable {
 
 private struct GeneratorEdit: Identifiable {
     let id: Layer.ID
-    /// restored on cancel; nil for a layer the add menu just made, which cancel removes
-    let original: Layer.Generator?
-    let previousSelection: Layer.ID?
+    /// made by the add menu, so cancel removes it
+    let isNew: Bool
 }
 
 /// layer kinds the docker can add

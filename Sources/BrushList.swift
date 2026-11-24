@@ -67,12 +67,14 @@ struct SliderRow: View {
     @Binding var value: CGFloat
     let range: ClosedRange<CGFloat>
     let text: String
+    /// true when a drag starts, false when it ends
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         HStack {
             Text(title)
                 .frame(width: 64, alignment: .leading)
-            Slider(value: $value, in: range)
+            Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
                 .accessibilityLabel(title)
                 .accessibilityValue(text)
             Text(text)

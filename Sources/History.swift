@@ -1,0 +1,94 @@
+import CoreGraphics
+import KraKit
+
+/// one undoable change to a document, already made by the time it's recorded
+@MainActor
+protocol Command {
+    /// shown after "Undo"/"Redo", like "Opacity" or "Brush Stroke"
+    var name: String { get }
+    /// bytes held, counted against the history's memory budget
+    var cost: Int { get }
+    func apply(to document: Document)
+    func revert(on document: Document)
+}
+
+/// linear undo/redo stacks; dropping the oldest steps past a step count or memory budget
+@MainActor
+struct History {
+    static let maxSteps = 100
+    static let maxBytes = 512 << 20
+
+    private(set) var undos: [any Command] = []
+    private(set) var redos: [any Command] = []
+
+    mutating func record(_ command: any Command) {
+        undos.append(command)
+        redos.removeAll()
+        var bytes = undos.reduce(0) { $0 + $1.cost }
+        // always keeps the newest step, even if it alone is over budget
+        while undos.count > 1, undos.count > Self.maxSteps || bytes > Self.maxBytes {
+            bytes -= undos.removeFirst().cost
+        }
+    }
+
+    /// moves the newest step onto the redo stack and returns it for reverting
+    mutating func undo() -> (any Command)? {
+        guard let command = undos.popLast() else { return nil }
+        redos.append(command)
+        return command
+    }
+
+    /// moves the last undone step back onto the undo stack and returns it for applying
+    mutating func redo() -> (any Command)? {
+        guard let command = redos.popLast() else { return nil }
+        undos.append(command)
+        return command
+    }
+}
+
+/// any change to the layer tree, as whole-stack snapshots
+/// surfaces are references, so a snapshot keeps a removed layer's pixels alive for undo
+struct LayerTreeEdit: Command {
+    struct Snapshot {
+        var stack: LayerStack
+        var selection: Layer.ID?
+    }
+
+    let name: String
+    let before: Snapshot
+    let after: Snapshot
+    let cost: Int
+
+    init(name: String, before: Snapshot, after: Snapshot) {
+        self.name = name
+        self.before = before
+        self.after = after
+        // pixels of layers that exist on only one side are held here alone
+        let old = before.stack.surfaces, new = after.stack.surfaces
+        cost = Set(old.keys).symmetricDifference(new.keys).reduce(0) { total, id in
+            guard let size = (old[id] ?? new[id])?.size else { return total }
+            return total + Int(size.width * size.height) * 4
+        }
+    }
+
+    func apply(to document: Document) { document.restore(after) }
+    func revert(on document: Document) { document.restore(before) }
+}
+
+/// one stroke's pixels on one surface
+/// undo and redo both swap the tile with the surface, so it always holds the state to go back to
+final class StrokeEdit: Command {
+    let surface: PaintSurface
+    private var tile: PixelTile
+
+    init(surface: PaintSurface, tile: PixelTile) {
+        self.surface = surface
+        self.tile = tile
+    }
+
+    var name: String { "Brush Stroke" }
+    var cost: Int { tile.bytes.count }
+
+    func apply(to document: Document) { surface.swap(&tile) }
+    func revert(on document: Document) { surface.swap(&tile) }
+}

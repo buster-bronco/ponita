@@ -1,0 +1,88 @@
+import KraKit
+import Observation
+
+/// an open .kra: its layers, the selected layer, and the history of changes to them
+@Observable @MainActor
+final class Document {
+    var stack: LayerStack
+    /// not an undo step itself; layer tree edits restore it with the tree
+    var selection: Layer.ID?
+    private(set) var history = History()
+
+    /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
+    private var session: (name: String, before: LayerTreeEdit.Snapshot)?
+
+    init(stack: LayerStack, selection: Layer.ID?) {
+        self.stack = stack
+        self.selection = selection
+    }
+
+    var canUndo: Bool { session == nil && !history.undos.isEmpty }
+    var canRedo: Bool { session == nil && !history.redos.isEmpty }
+    var undoName: String? { history.undos.last?.name }
+    var redoName: String? { history.redos.last?.name }
+
+    func undo() {
+        guard session == nil, let command = history.undo() else { return }
+        command.revert(on: self)
+    }
+
+    func redo() {
+        guard session == nil, let command = history.redo() else { return }
+        command.apply(to: self)
+    }
+
+    /// for changes made outside the layer tree, like brush strokes
+    func record(_ command: any Command) {
+        history.record(command)
+    }
+
+    // MARK: layer tree edits
+
+    private var snapshot: LayerTreeEdit.Snapshot {
+        LayerTreeEdit.Snapshot(stack: stack, selection: selection)
+    }
+
+    func restore(_ snapshot: LayerTreeEdit.Snapshot) {
+        stack = snapshot.stack
+        selection = snapshot.selection
+    }
+
+    /// makes `change` to `stack` and `selection` one undo step
+    /// inside a session it becomes part of that session's step instead
+    @discardableResult
+    func edit<Result>(_ name: String, _ change: () -> Result) -> Result {
+        if session != nil { return change() }
+        let before = snapshot
+        let result = change()
+        record(name, from: before)
+        return result
+    }
+
+    /// starts gathering edits into one step, until `commitEdit` or `cancelEdit`
+    func beginEdit(_ name: String) {
+        // a session left open by a view that went away before ending it
+        commitEdit()
+        session = (name, snapshot)
+    }
+
+    func commitEdit() {
+        guard let session else { return }
+        self.session = nil
+        record(session.name, from: session.before)
+    }
+
+    /// puts back everything since `beginEdit`, leaving no step
+    func cancelEdit() {
+        guard let session else { return }
+        self.session = nil
+        restore(session.before)
+    }
+
+    /// selection-only changes aren't steps
+    private func record(_ name: String, from before: LayerTreeEdit.Snapshot) {
+        let after = snapshot
+        guard after.stack.layers != before.stack.layers else { return }
+        history.record(LayerTreeEdit(name: name, before: before, after: after))
+    }
+}

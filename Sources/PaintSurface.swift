@@ -8,6 +8,13 @@ struct StrokeSample {
     var pressure: CGFloat
 }
 
+/// A rectangle of a surface's pixels, rows top to bottom, in the surface's own format
+struct PixelTile {
+    /// whole pixels, top-left origin
+    let rect: CGRect
+    var bytes: [UInt8]
+}
+
 /// A single editable bitmap the brush paints into.
 /// Coordinates are image pixels with a top-left origin.
 @Observable @MainActor
@@ -27,6 +34,10 @@ final class PaintSurface {
         let gradient: CGGradient
         /// How many dabs' worth of coverage stack up on the stroke's centre line.
         let overlap: CGFloat
+        /// pixels as they were when the stroke began
+        let before: CGImage
+        /// bounds of every dab so far
+        var dirty: CGRect = .null
         var last: StrokeSample
         /// Distance along the path until the next dab is due.
         var untilNextDab: CGFloat
@@ -75,9 +86,9 @@ final class PaintSurface {
 
         var stroke = Stroke(brush: brush, erasing: erasing, alphaLocked: alphaLocked,
                             gradient: gradient,
-                            overlap: Self.overlap(of: brush),
+                            overlap: Self.overlap(of: brush), before: snapshot,
                             last: sample, untilNextDab: 0)
-        stamp(sample, stroke: stroke)
+        stamp(sample, stroke: &stroke)
         stroke.untilNextDab = step(for: sample.pressure, brush: brush)
         self.stroke = stroke
         refresh()
@@ -93,8 +104,54 @@ final class PaintSurface {
         refresh()
     }
 
-    func end() {
-        stroke = nil
+    /// the pixels the stroke covered as they were before it, or nil if it changed nothing
+    func end() -> PixelTile? {
+        defer { stroke = nil }
+        guard let stroke else { return nil }
+        let rect = stroke.dirty.integral.intersection(CGRect(origin: .zero, size: size))
+        guard !rect.isEmpty, let before = stroke.before.cropping(to: rect),
+              let space = context.colorSpace
+        else { return nil }
+
+        let width = Int(rect.width), height = Int(rect.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let copied = bytes.withUnsafeMutableBytes { buffer in
+            guard let tile = CGContext(
+                data: buffer.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            // same format, size and colour space, so this is a straight byte copy
+            tile.setBlendMode(.copy)
+            tile.draw(before, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return copied ? PixelTile(rect: rect, bytes: bytes) : nil
+    }
+
+    // MARK: Undo
+
+    /// exchanges the tile's pixels with the surface's, so a second swap puts both back
+    func swap(_ tile: inout PixelTile) {
+        guard let data = context.data else { return }
+        // memory rows run top to bottom, matching the tile's top-left rect
+        let surface = data.assumingMemoryBound(to: UInt8.self)
+        let x = Int(tile.rect.minX), y = Int(tile.rect.minY)
+        let rowBytes = Int(tile.rect.width) * 4
+        let height = Int(tile.rect.height)
+        let temp = UnsafeMutableRawPointer.allocate(byteCount: rowBytes, alignment: 4)
+        defer { temp.deallocate() }
+        tile.bytes.withUnsafeMutableBytes { tileBytes in
+            guard let tileStart = tileBytes.baseAddress else { return }
+            for row in 0..<height {
+                let surfaceRow = surface + (y + row) * context.bytesPerRow + x * 4
+                let tileRow = tileStart + row * rowBytes
+                temp.copyMemory(from: surfaceRow, byteCount: rowBytes)
+                UnsafeMutableRawPointer(surfaceRow).copyMemory(from: tileRow, byteCount: rowBytes)
+                tileRow.copyMemory(from: temp, byteCount: rowBytes)
+            }
+        }
+        refresh()
     }
 
     // MARK: Dabs
@@ -112,7 +169,7 @@ final class PaintSurface {
             let dab = StrokeSample(
                 point: CGPoint(x: a.point.x + dx * t, y: a.point.y + dy * t),
                 pressure: a.pressure + (b.pressure - a.pressure) * t)
-            stamp(dab, stroke: stroke)
+            stamp(dab, stroke: &stroke)
             travelled += step(for: dab.pressure, brush: stroke.brush)
         }
         stroke.untilNextDab = travelled - length
@@ -126,7 +183,7 @@ final class PaintSurface {
         max(brush.diameter * brush.sizeCurve(pressure), 1)
     }
 
-    private func stamp(_ sample: StrokeSample, stroke: Stroke) {
+    private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
         let brush = stroke.brush
         let radius = diameter(for: sample.pressure, brush: brush) / 2
         let opacity = brush.opacity * brush.opacityCurve(sample.pressure)
@@ -144,6 +201,8 @@ final class PaintSurface {
         context.setAlpha(alpha)
 
         let center = sample.point
+        stroke.dirty = stroke.dirty.union(CGRect(x: center.x - radius - 1, y: center.y - radius - 1,
+                                                 width: radius * 2 + 2, height: radius * 2 + 2))
         switch brush.edge {
         case .soft:
             context.drawRadialGradient(
