@@ -53,6 +53,8 @@ private func parseLayers(_ list: AEXMLElement) -> [Layer] {
             alphaLocked: kind == .paint
                 && (parsedAttributes["channellockflags"].map { $0.count == 4 && $0.last == "0" } ?? false),
             passThrough: parsedAttributes["passthrough"] == "1",
+            colorLabel: parsedAttributes["colorlabel"].flatMap(Int.init)
+                .flatMap(Layer.ColorLabel.init(rawValue:)) ?? Layer.ColorLabel.none,
             filename: parsedAttributes["filename"] ?? "",
             x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
             y: parsedAttributes["y"].flatMap(Int.init) ?? 0,

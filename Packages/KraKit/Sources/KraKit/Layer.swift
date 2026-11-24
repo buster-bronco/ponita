@@ -13,6 +13,13 @@ public struct Layer : Identifiable {
         case shape = "shapelayer"
     }
 
+    /// Krita's layer colour label; the raw value is maindoc.xml's `colorlabel` index.
+    public enum ColorLabel : Int, CaseIterable, Identifiable {
+        case none, blue, green, yellow, orange, brown, red, purple, grey
+
+        public var id: Int { rawValue }
+    }
+
     public var opacityFraction: Double {
         Double(opacity) / Double(Self.maxOpacity)
     }
@@ -33,6 +40,7 @@ public struct Layer : Identifiable {
     public var alphaLocked: Bool
     /// Groups only: blend children straight into what's below instead of as one image.
     public var passThrough: Bool
+    public var colorLabel: ColorLabel
     /// Entry name under `<image>/layers/` holding this layer's data.
     public let filename: String
     /// Offset of the layer's pixel data from the image origin.
