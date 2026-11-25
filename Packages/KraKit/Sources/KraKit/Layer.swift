@@ -111,7 +111,7 @@ extension Layer {
 
 extension [Layer] {
     /// Every layer in the tree, depth-first.
-    var flattened: [Layer] {
+    public var flattened: [Layer] {
         flatMap { [$0] + ($0.children?.flattened ?? []) }
     }
 

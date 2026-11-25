@@ -6,18 +6,31 @@ import KraKit
 struct LayerStack {
     let size: CGSize
     var layers: [Layer]
+    let animation: KraKit.Animation
     /// Pixels of each paint layer that could be decoded.
+    /// An animated layer's entry is the keyframe showing at the time last passed to `seek`.
     private(set) var surfaces: [Layer.ID: PaintSurface]
+    /// Every keyframe's pixels of each animated paint layer, by frame entry, so clones share one.
+    private(set) var frames: [Layer.ID: [String: PaintSurface]]
 
     init(_ kra: KraArchive) throws {
         let doc = try kra.document()
         var surfaces: [Layer.ID: PaintSurface] = [:]
+        var frames: [Layer.ID: [String: PaintSurface]] = [:]
 
         func load(_ layers: [Layer]) {
             for layer in layers {
                 switch layer.kind {
                 case .paint:
-                    if let image = try? kra.image(of: layer, in: doc) {
+                    if let keyframes = layer.keyframes {
+                        var entries: [String: PaintSurface] = [:]
+                        for keyframe in keyframes where entries[keyframe.frame] == nil {
+                            if let image = try? kra.image(of: layer, in: doc, keyframe: keyframe) {
+                                entries[keyframe.frame] = PaintSurface(image: image)
+                            }
+                        }
+                        frames[layer.id] = entries
+                    } else if let image = try? kra.image(of: layer, in: doc) {
                         surfaces[layer.id] = PaintSurface(image: image)
                     }
                 case .group:
@@ -31,7 +44,24 @@ struct LayerStack {
 
         self.size = CGSize(width: doc.width, height: doc.height)
         self.layers = doc.layers
+        self.animation = doc.animation ?? .kritaDefault
         self.surfaces = surfaces
+        self.frames = frames
+        seek(to: animation.currentTime)
+    }
+
+    /// Shows each animated layer's keyframe at `time`; one before its first keyframe shows nothing.
+    mutating func seek(to time: Int) {
+        guard !frames.isEmpty else { return }
+        for layer in layers.flattened {
+            guard let entries = frames[layer.id] else { continue }
+            surfaces[layer.id] = layer.keyframes?.active(at: time).flatMap { entries[$0.frame] }
+        }
+    }
+
+    /// Times holding a keyframe on any layer.
+    var keyframeTimes: Set<Int> {
+        Set(layers.flattened.flatMap { $0.keyframes?.map(\.time) ?? [] })
     }
 
     /// Where a stroke on layer `id` should land, or nil if Krita wouldn't allow painting there
@@ -64,6 +94,7 @@ struct LayerStack {
         var pending = layers.layer(id: id).map { [$0] } ?? []
         while let layer = pending.popLast() {
             surfaces[layer.id] = nil
+            frames[layer.id] = nil
             pending += layer.children ?? []
         }
         layers.remove(id)

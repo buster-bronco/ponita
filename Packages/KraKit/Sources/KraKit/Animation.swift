@@ -2,7 +2,7 @@ import AEXML
 import Foundation
 
 /// A document's timeline settings, from maindoc's `<animation>` block or `<image>/animation/index.xml`.
-public struct Animation: Equatable {
+public struct Animation: Equatable, Sendable {
     public var framerate: Int
     /// Playback range in frames, inclusive.
     public var range: ClosedRange<Int>
@@ -15,6 +15,9 @@ public struct Animation: Equatable {
         self.currentTime = currentTime
     }
 
+    /// Krita's settings for a new document
+    public static let kritaDefault = Animation(framerate: 24, range: 0...100, currentTime: 0)
+
     /// nil when `element` has none of the three settings
     init?(_ element: AEXMLElement) {
         let framerate = element["framerate"].attributes["value"].flatMap(Int.init)
@@ -22,9 +25,11 @@ public struct Animation: Equatable {
         let to = element["range"].attributes["to"].flatMap(Int.init)
         let current = element["currentTime"].attributes["value"].flatMap(Int.init)
         guard framerate != nil || from != nil || current != nil else { return nil }
-        // Krita's defaults for a new document
-        let start = from ?? 0
-        self.init(framerate: framerate ?? 24, range: start...max(start, to ?? 100), currentTime: current ?? 0)
+        let fallback = Self.kritaDefault
+        let start = from ?? fallback.range.lowerBound
+        self.init(framerate: framerate ?? fallback.framerate,
+                  range: start...max(start, to ?? fallback.range.upperBound),
+                  currentTime: current ?? fallback.currentTime)
     }
 }
 

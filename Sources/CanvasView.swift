@@ -5,6 +5,7 @@ struct CanvasView: View {
     enum Tool { case brush, marquee }
 
     @State private var showingLayers = false
+    @State private var showingTimeline = false
     @State private var tool = Tool.brush
 
     let url: URL // currently open file
@@ -109,6 +110,29 @@ struct CanvasView: View {
                     .padding(.bottom, 16)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if let document {
+                HStack {
+                    Button { showingTimeline.toggle() } label: {
+                        Label { Text("\(document.time)").monospacedDigit() } icon: {
+                            Image(systemName: "film.stack")
+                        }
+                    }
+                    .accessibilityLabel("Timeline, frame \(document.time)")
+                    .popover(isPresented: $showingTimeline) {
+                        FramesPanel()
+                            .environment(document)
+                            .frame(minWidth: 500)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .tint(.primary)
+                .padding(16)
+            }
+        }
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .toolbar {
             if let document {
@@ -163,6 +187,7 @@ struct CanvasView: View {
         // anything that moves on from the transform applies it, as Krita's tool switch does
         .onChange(of: tool) { if let document { applyTransform(document) } }
         .onChange(of: document?.selection) { if let document { applyTransform(document) } }
+        .onChange(of: document?.time) { if let document { applyTransform(document) } }
         .onChange(of: showingLayers) { if showingLayers, let document { applyTransform(document) } }
         .onDisappear { if let document { applyTransform(document) } }
     }

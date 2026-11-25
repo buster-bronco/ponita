@@ -10,6 +10,10 @@ final class Document {
     var selection: Layer.ID?
     /// the marquee's selected area in image pixels, changed through `select`
     var selectionArea: CGPath?
+    /// the animation frame showing; not an undo step
+    var time: Int {
+        didSet { stack.seek(to: time) }
+    }
     private(set) var history = History()
 
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
@@ -18,6 +22,7 @@ final class Document {
     init(stack: LayerStack, selection: Layer.ID?) {
         self.stack = stack
         self.selection = selection
+        self.time = stack.animation.currentTime
     }
 
     var canUndo: Bool { session == nil && !history.undos.isEmpty }
@@ -55,6 +60,8 @@ final class Document {
 
     func restore(_ snapshot: LayerTreeEdit.Snapshot) {
         stack = snapshot.stack
+        // the snapshot shows the frame from when it was taken
+        stack.seek(to: time)
         selection = snapshot.selection
     }
 

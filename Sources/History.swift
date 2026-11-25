@@ -64,10 +64,14 @@ struct LayerTreeEdit: Command {
         self.before = before
         self.after = after
         // pixels of layers that exist on only one side are held here alone
-        let old = before.stack.surfaces, new = after.stack.surfaces
-        cost = Set(old.keys).symmetricDifference(new.keys).reduce(0) { total, id in
-            guard let size = (old[id] ?? new[id])?.size else { return total }
-            return total + Int(size.width * size.height) * 4
+        // an animated layer's id is in `frames` even when no keyframe shows
+        let old = before.stack, new = after.stack
+        let oldIDs = Set(old.surfaces.keys).union(old.frames.keys)
+        let newIDs = Set(new.surfaces.keys).union(new.frames.keys)
+        cost = oldIDs.symmetricDifference(newIDs).reduce(0) { total, id in
+            let stack = oldIDs.contains(id) ? old : new
+            let held = stack.frames[id].map { Array($0.values) } ?? stack.surfaces[id].map { [$0] } ?? []
+            return total + held.reduce(0) { $0 + Int($1.size.width * $1.size.height) * 4 }
         }
     }
 
