@@ -34,6 +34,7 @@ struct LayerList: View {
     var body: some View {
         // panel is its own row: header never resizes, panel animates in and out under it
         let stack = document.stack
+        let showsAnimation = stack.layers.flattened.contains(where: \.isAnimated)
         List(rows) { row in
             let isSelected = row.layer.id == document.selection
             let layer = binding(for: row.layer)
@@ -47,7 +48,8 @@ struct LayerList: View {
                     } : nil)
                 } else {
                     LayerHeader(layer: layer, isSelected: isSelected,
-                                isOpen: row.layer.children == nil ? nil : isOpen(row.layer.id))
+                                isOpen: row.layer.children == nil ? nil : isOpen(row.layer.id),
+                                showsAnimation: showsAnimation)
                 }
             }
             .padding(.leading, inset)

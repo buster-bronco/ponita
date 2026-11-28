@@ -7,10 +7,24 @@ struct LayerHeader: View {
     let isSelected: Bool
     /// groups only: whether children are showing
     let isOpen: Binding<Bool>?
+    /// the document has an animated layer, so every row keeps a column for the marker
+    let showsAnimation: Bool
 
     var body: some View {
         HStack(spacing: 4) {
             ToggleIcon(isOn: $layer.visible, on: "eye", off: "eye.slash", label: "Visible")
+            if showsAnimation {
+                Group {
+                    if layer.isAnimated {
+                        Image(systemName: "film.stack")
+                            .fontWeight(.regular)
+                            .accessibilityLabel("Animated")
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: ToggleIcon.size, height: ToggleIcon.size)
+            }
             Label(layer.name, systemImage: layer.kind.symbol)
                 .lineLimit(1)
             Spacer()

@@ -52,6 +52,8 @@ public struct Layer : Identifiable, Equatable {
     /// Animated layers only: the content channel, sorted by time. A fill layer's keyframes
     /// animate its selection mask (`.pixelselection` entries), not pixels.
     public var keyframes: [Keyframe]?
+
+    public var isAnimated: Bool { keyframes?.isEmpty == false }
 }
 
 extension [Layer] {

@@ -3,8 +3,11 @@ import KraKit
 
 /// the document's frames as one row merging every layer's keyframes
 /// dragging the ruler scrubs; tapping a frame jumps to it
+/// play loops the playback range
 struct FramesPanel: View {
     @Environment(Document.self) private var document
+    /// lives with the popover, so dismissing it stops playback
+    @State private var playing = false
 
     static let cellWidth: CGFloat = 18
 
@@ -18,6 +21,11 @@ struct FramesPanel: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
+                Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                    playing.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .disabled(keys.isEmpty)
                 Text("Frame \(document.time)")
                     .font(.headline)
                     .monospacedDigit()
@@ -41,6 +49,7 @@ struct FramesPanel: View {
                         }
                         // minimum distance 0 so it wins over the scroll view's pan
                         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            playing = false
                             seek(Int(value.location.x / Self.cellWidth) + start, in: frames)
                         })
                         HStack(spacing: 0) {
@@ -49,7 +58,10 @@ struct FramesPanel: View {
                                         isFirstKey: t == firstKey, isCurrent: t == document.time)
                                     .opacity(animation.range.contains(t) ? 1 : 0.4)
                                     .contentShape(Rectangle())
-                                    .onTapGesture { document.time = t }
+                                    .onTapGesture {
+                                        playing = false
+                                        document.time = t
+                                    }
                                     .id(t)
                             }
                         }
@@ -57,11 +69,15 @@ struct FramesPanel: View {
                     .padding(.horizontal)
                 }
                 .onAppear { proxy.scrollTo(document.time, anchor: .center) }
+                .onChange(of: document.time) {
+                    if playing { proxy.scrollTo(document.time, anchor: .center) }
+                }
             }
             .accessibilityElement()
             .accessibilityLabel("Timeline")
             .accessibilityValue("Frame \(document.time)")
             .accessibilityAdjustableAction { direction in
+                playing = false
                 switch direction {
                 case .increment: seek(document.time + 1, in: frames)
                 case .decrement: seek(document.time - 1, in: frames)
@@ -70,6 +86,20 @@ struct FramesPanel: View {
             }
         }
         .padding(.vertical)
+        .task(id: playing) {
+            guard playing else { return }
+            let range = animation.range
+            let clock = ContinuousClock()
+            let step = Duration.seconds(1) / max(animation.framerate, 1)
+            var deadline = clock.now
+            if !range.contains(document.time) { document.time = range.lowerBound }
+            while !Task.isCancelled {
+                // fixed deadline
+                deadline += step
+                do { try await clock.sleep(until: deadline) } catch { return }
+                document.time = document.time < range.upperBound ? document.time + 1 : range.lowerBound
+            }
+        }
     }
 
     private func seek(_ time: Int, in frames: ClosedRange<Int>) {
