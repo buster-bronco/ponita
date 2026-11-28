@@ -7,9 +7,12 @@ struct FramesPanel: View {
     @Environment(Document.self) private var document
     /// lives with the popover, so dismissing it stops playback
     @State private var playing = false
-    /// the frame rate being typed; nil shows it as text
-    @State private var fpsDraft: String?
-    @FocusState private var fpsFocused: Bool
+    private enum Setting { case framerate, frameCount }
+    /// the setting being typed; nil shows both as text
+    @State private var draft: (setting: Setting, text: String)?
+    @FocusState private var focused: Setting?
+    /// a short notice over the bottom of the panel
+    @State private var toast: String?
     @State private var scroll = ScrollPosition()
     @State private var viewWidth: CGFloat = 0
 
@@ -35,28 +38,9 @@ struct FramesPanel: View {
                     Text("Frame \(document.time)")
                         .font(.headline)
                         .monospacedDigit()
-                    if fpsDraft != nil {
-                        TextField("Frame Rate", text: Binding { fpsDraft ?? "" } set: { fpsDraft = $0 })
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
-                            .frame(width: 64)
-                            .focused($fpsFocused)
-                            .onAppear { fpsFocused = true }
-                            .onSubmit(commitFramerate)
-                            .onChange(of: fpsFocused) { if !fpsFocused { commitFramerate() } }
-                            .onDisappear(perform: commitFramerate)
-                    } else {
-                        Button("\(animation.framerate) fps") {
-                            playing = false
-                            fpsDraft = String(animation.framerate)
-                        }
-                        .buttonStyle(.borderless)
-                        .monospacedDigit()
-                        .accessibilityLabel("Frame Rate")
-                        .accessibilityValue(String(animation.framerate))
-                    }
+                    setting(.framerate, value: animation.framerate, unit: "fps", label: "Frame Rate")
+                    setting(.frameCount, value: animation.range.count,
+                            unit: animation.range.count == 1 ? "frame" : "frames", label: "Frame Count")
                     Spacer()
                     Button("Add Frame", systemImage: "plus.square") {
                         guard let keyTarget else { return }
@@ -131,6 +115,25 @@ struct FramesPanel: View {
         }
         .padding(.vertical)
         .tint(.primary)
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Label(toast, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 6)
+                    .transition(.opacity)
+                    .onTapGesture { self.toast = nil }
+            }
+        }
+        .animation(.default, value: toast)
+        .task(id: toast) {
+            guard let toast else { return }
+            AccessibilityNotification.Announcement(toast).post()
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self.toast = nil
+        }
         .task(id: playing) {
             guard playing, let animation = document.stack.animation else { return }
             let range = animation.range
@@ -163,14 +166,61 @@ struct FramesPanel: View {
         seek(frames.lowerBound + Int((fraction * (count - 1)).rounded()), in: frames)
     }
 
-    /// typed values outside 1...120 are clamped
-    private func commitFramerate() {
-        guard let text = fpsDraft else { return }
-        fpsDraft = nil
-        guard let typed = Int(text) else { return }
-        let fps = min(max(typed, 1), 120)
-        if fps != document.stack.animation?.framerate {
-            document.edit("Frame Rate") { document.stack.animation?.framerate = fps }
+    /// a number shown as a button, typed into once tapped
+    @ViewBuilder
+    private func setting(_ setting: Setting, value: Int, unit: String, label: String) -> some View {
+        if draft?.setting == setting {
+            TextField(label, text: Binding { draft?.text ?? "" } set: { draft?.text = $0 })
+                .keyboardType(.numberPad)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 64)
+                .focused($focused, equals: setting)
+                .onAppear { focused = setting }
+                .onSubmit { commit(setting) }
+                .onChange(of: focused) { if focused != setting { commit(setting) } }
+                .onDisappear { commit(setting) }
+        } else {
+            Button("\(value) \(unit)") {
+                playing = false
+                if let draft { commit(draft.setting) }
+                draft = (setting, String(value))
+            }
+            .buttonStyle(.borderless)
+            .monospacedDigit()
+            .accessibilityLabel(label)
+            .accessibilityValue(String(value))
+        }
+    }
+
+    /// frame rates are clamped to 1...120, counts to 1...9999
+    /// a count is the playback range's length from its start
+    private func commit(_ setting: Setting) {
+        guard let draft, draft.setting == setting else { return }
+        self.draft = nil
+        guard let typed = Int(draft.text), let animation = document.stack.animation else { return }
+        switch setting {
+        case .framerate:
+            let fps = min(max(typed, 1), 120)
+            if fps != animation.framerate {
+                document.edit("Frame Rate") { document.stack.animation?.framerate = fps }
+            }
+        case .frameCount:
+            let count = min(max(typed, 1), 9999)
+            guard count != animation.range.count else { return }
+            let start = animation.range.lowerBound
+            let end = start + count - 1
+            document.edit("Frame Count") { document.stack.animation?.range = start...end }
+            let keys = document.stack.keyframeTimes
+            let outside = keys.filter { $0 > end }.count
+            if outside > 0 {
+                toast = outside == 1 ? "1 keyframe past the end won't play"
+                    : "\(outside) keyframes past the end won't play"
+            }
+            // keep the playhead on the row, which reaches the last keyframe
+            let last = max(end, keys.max() ?? end)
+            if document.time > last { document.time = end }
         }
     }
 
