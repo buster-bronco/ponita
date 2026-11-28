@@ -82,7 +82,8 @@ struct FramesPanel: View {
                     HStack(spacing: 0) {
                         ForEach(frames, id: \.self) { t in
                             KeyCell(isKey: keys.contains(t), held: firstKey.map { t > $0 } ?? false,
-                                    isFirstKey: t == firstKey, isCurrent: t == document.time)
+                                    isFirstKey: t == firstKey, isCurrent: t == document.time,
+                                    isSecond: (t - start) % max(animation.framerate, 1) == 0)
                                 .opacity(animation.range.contains(t) ? 1 : 0.4)
                                 .id(t)
                         }
@@ -129,6 +130,7 @@ struct FramesPanel: View {
             }
         }
         .padding(.vertical)
+        .tint(.primary)
         .task(id: playing) {
             guard playing, let animation = document.stack.animation else { return }
             let range = animation.range
@@ -178,15 +180,21 @@ struct FramesPanel: View {
     }
 }
 
+/// a tick on every frame, taller on each second from the range start
 /// a dot on a keyframe, a bar where the last keyframe holds
 private struct KeyCell: View {
     let isKey: Bool
     let held: Bool
     let isFirstKey: Bool
     let isCurrent: Bool
+    let isSecond: Bool
 
     var body: some View {
         ZStack {
+            Rectangle()
+                .fill(.secondary)
+                .frame(width: 1, height: isSecond ? 9 : 5)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             if held || isFirstKey {
                 Rectangle()
                     .fill(.secondary.opacity(0.35))
@@ -201,7 +209,14 @@ private struct KeyCell: View {
             }
         }
         .frame(width: FramesPanel.cellWidth, height: FramesPanel.rowHeight)
-        .background(isCurrent ? Color.accentColor.opacity(0.3) : .clear)
+        .background {
+            if isCurrent {
+                Color.primary.opacity(0.12)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(.primary).frame(height: 2)
+                    }
+            }
+        }
     }
 }
 
