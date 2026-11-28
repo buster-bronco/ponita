@@ -6,7 +6,8 @@ import KraKit
 struct LayerStack {
     let size: CGSize
     var layers: [Layer]
-    var animation: KraKit.Animation
+    /// nil until a timeline is started
+    var animation: KraKit.Animation?
     /// Pixels of each paint layer that could be decoded.
     /// An animated layer's entry is the keyframe showing at the time last passed to `seek`.
     private(set) var surfaces: [Layer.ID: PaintSurface]
@@ -44,10 +45,10 @@ struct LayerStack {
 
         self.size = CGSize(width: doc.width, height: doc.height)
         self.layers = doc.layers
-        self.animation = doc.animation ?? .kritaDefault
+        self.animation = doc.animation ?? (frames.isEmpty ? nil : .kritaDefault)
         self.surfaces = surfaces
         self.frames = frames
-        seek(to: animation.currentTime)
+        seek(to: animation?.currentTime ?? 0)
     }
 
     /// Shows each animated layer's keyframe at `time`; one before its first keyframe shows nothing.
@@ -59,15 +60,45 @@ struct LayerStack {
         }
     }
 
-    /// Makes paint layer `id` animated: its pixels become a keyframe at frame 0, under the
-    /// layer's own entry name as a first keyframe's is in .kra.
-    mutating func animate(_ id: Layer.ID) {
-        guard var layer = layers.layer(id: id), layer.kind == .paint, !layer.isAnimated,
-              let surface = surfaces[id] ?? PaintSurface(size: size) else { return }
-        layer.keyframes = [Layer.Keyframe(time: 0, frame: layer.filename, x: layer.x, y: layer.y)]
+    /// pixels of paint layer `id`'s keyframe at `time`, adding that keyframe if there isn't one
+    /// a static layer becomes animated first: its pixels a keyframe at frame 0 under the layer's own
+    /// entry name, as a first keyframe's is in .kra. a new keyframe starts blank, or as a copy of the
+    /// one showing when `copying`
+    @discardableResult
+    mutating func addKeyframe(on id: Layer.ID, at time: Int, copying: Bool) -> PaintSurface? {
+        guard var layer = layers.layer(id: id), layer.kind == .paint else { return nil }
+        var entries = frames[id] ?? [:]
+        var keyframes = layer.keyframes ?? []
+        if keyframes.isEmpty {
+            keyframes = [Layer.Keyframe(time: 0, frame: layer.filename, x: layer.x, y: layer.y)]
+            entries[layer.filename] = surfaces[id] ?? PaintSurface(size: size)
+        }
+        if let key = keyframes.first(where: { $0.time == time }), let surface = entries[key.frame] {
+            layer.keyframes = keyframes
+            layers.replace(layer)
+            frames[id] = entries
+            seek(to: time)
+            return surface
+        }
+        let prefix = layer.filename + ".f"
+        let next = (entries.keys.compactMap { $0.hasPrefix(prefix) ? Int($0.dropFirst(prefix.count)) : nil }.max() ?? 0) + 1
+        let name = prefix + String(next)
+        let shown = keyframes.active(at: time).flatMap { entries[$0.frame] }
+        guard let surface = copying ? shown.map({ PaintSurface(image: $0.snapshot) }) ?? PaintSurface(size: size)
+                                    : PaintSurface(size: size) else { return nil }
+        keyframes.append(Layer.Keyframe(time: time, frame: name, x: layer.x, y: layer.y))
+        keyframes.sort { $0.time < $1.time }
+        layer.keyframes = keyframes
         layers.replace(layer)
-        frames[id] = [layer.filename: surface]
-        seek(to: 0)
+        entries[name] = surface
+        frames[id] = entries
+        seek(to: time)
+        return surface
+    }
+
+    /// whether layer `id` has a keyframe of its own at `time`
+    func hasKeyframe(on id: Layer.ID, at time: Int) -> Bool {
+        layers.layer(id: id)?.keyframes?.contains { $0.time == time } ?? false
     }
 
     /// Times holding a keyframe on any layer.

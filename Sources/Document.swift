@@ -22,7 +22,7 @@ final class Document {
     init(stack: LayerStack, selection: Layer.ID?) {
         self.stack = stack
         self.selection = selection
-        self.time = stack.animation.currentTime
+        self.time = stack.animation?.currentTime ?? 0
     }
 
     var canUndo: Bool { session == nil && !history.undos.isEmpty }
@@ -63,6 +63,22 @@ final class Document {
         // the snapshot shows the frame from when it was taken
         stack.seek(to: time)
         selection = snapshot.selection
+        if stack.animation == nil { time = 0 }
+    }
+
+    /// where a stroke on the selected layer should land
+    /// on a timeline, a stroke at a frame with no keyframe of the layer's own makes one there,
+    /// copying the frame showing, except at frame 0 of a static layer
+    /// `keyEdit` is that change, for the stroke to record with its pixels as one step
+    func strokeTarget() -> (surface: PaintSurface, keyEdit: LayerTreeEdit?)? {
+        guard let id = selection, stack.layers.paintableIDs.contains(id),
+              let layer = stack.layers.layer(id: id) else { return nil }
+        let makesKey = stack.animation != nil
+            && (layer.isAnimated ? !stack.hasKeyframe(on: id, at: time) : time != 0)
+        guard makesKey else { return stack.paintTarget(for: id).map { ($0, nil) } }
+        let before = snapshot
+        guard let surface = stack.addKeyframe(on: id, at: time, copying: true) else { return nil }
+        return (surface, LayerTreeEdit(name: "Brush Stroke", before: before, after: snapshot))
     }
 
     /// makes `change` to `stack` and `selection` one undo step

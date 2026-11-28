@@ -22,6 +22,8 @@ struct CanvasView: View {
     @State private var erasing = false
     /// The layer the current stroke is painting on; nil while not painting.
     @State private var strokeTarget: PaintSurface?
+    /// the keyframe the current stroke made, recorded with its pixels
+    @State private var strokeKeyEdit: LayerTreeEdit?
 
     // selecting
     @State private var selectionMode = SelectionMode.add
@@ -230,7 +232,9 @@ struct CanvasView: View {
                 }
                 switch tool {
                 case .brush:
-                    strokeTarget = document.stack.paintTarget(for: document.selection)
+                    let target = document.strokeTarget()
+                    strokeTarget = target?.surface
+                    strokeKeyEdit = target?.keyEdit
                     strokeTarget?.begin(at: sample, brush: brush, erasing: erasing,
                                         alphaLocked: document.stack.alphaLocked(document.selection),
                                         clip: document.selectionArea)
@@ -257,10 +261,19 @@ struct CanvasView: View {
             },
             onEnd: {
                 // a cancelled stroke stays painted too, so it's recorded the same way
+                // pixels first, so undo takes a new keyframe away before them
+                var commands: [any Command] = []
                 if let surface = strokeTarget, let tile = surface.end() {
-                    document.record(PixelEdit(name: "Brush Stroke", surface: surface, tile: tile))
+                    commands.append(PixelEdit(name: "Brush Stroke", surface: surface, tile: tile))
+                }
+                if let strokeKeyEdit { commands.append(strokeKeyEdit) }
+                if commands.count > 1 {
+                    document.record(CommandGroup(name: "Brush Stroke", commands: commands))
+                } else if let command = commands.first {
+                    document.record(command)
                 }
                 strokeTarget = nil
+                strokeKeyEdit = nil
                 transforming?.drag = nil
                 if !lasso.isEmpty {
                     document.select(selectionMode.apply(lasso, to: document.selectionArea))

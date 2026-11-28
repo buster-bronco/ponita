@@ -14,106 +14,95 @@ struct FramesPanel: View {
     @State private var viewWidth: CGFloat = 0
 
     static let cellWidth: CGFloat = 18
-    /// the empty state fills the same height so the popover keeps its size
     static let rowHeight: CGFloat = 36
+    /// the empty state fills the header and row's height so the popover keeps its size
+    private static let headerHeight: CGFloat = 34
     private static let inset: CGFloat = 16
 
     var body: some View {
-        let animation = document.stack.animation
-        let keys = document.stack.keyframeTimes
-        let start = animation.range.lowerBound
-        // keyframes past the playback range still show, dimmed
-        let frames = start...max(animation.range.upperBound, keys.max() ?? start)
-        let firstKey = keys.min()
-
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
-                    playing.toggle()
+            if let animation = document.stack.animation {
+                // only the selection gates it, so it doesn't blink as the playhead crosses keyframes
+                // a frame already holding a keyframe stays as it is
+                let keyTarget = document.selection.flatMap {
+                    document.stack.layers.paintableIDs.contains($0) ? $0 : nil
                 }
-                .labelStyle(.iconOnly)
-                .disabled(keys.isEmpty)
-                Text("Frame \(document.time)")
-                    .font(.headline)
-                    .monospacedDigit()
-                if fpsDraft != nil {
-                    TextField("Frame Rate", text: Binding { fpsDraft ?? "" } set: { fpsDraft = $0 })
-                        .keyboardType(.numberPad)
-                        .textFieldStyle(.roundedBorder)
-                        .multilineTextAlignment(.trailing)
+                HStack(alignment: .firstTextBaseline) {
+                    Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                        playing.toggle()
+                    }
+                    .labelStyle(.iconOnly)
+                    Text("Frame \(document.time)")
+                        .font(.headline)
                         .monospacedDigit()
-                        .frame(width: 64)
-                        .focused($fpsFocused)
-                        .onAppear { fpsFocused = true }
-                        .onSubmit(commitFramerate)
-                        .onChange(of: fpsFocused) { if !fpsFocused { commitFramerate() } }
-                        .onDisappear(perform: commitFramerate)
-                } else {
-                    Button("\(animation.framerate) fps") {
+                    if fpsDraft != nil {
+                        TextField("Frame Rate", text: Binding { fpsDraft ?? "" } set: { fpsDraft = $0 })
+                            .keyboardType(.numberPad)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(width: 64)
+                            .focused($fpsFocused)
+                            .onAppear { fpsFocused = true }
+                            .onSubmit(commitFramerate)
+                            .onChange(of: fpsFocused) { if !fpsFocused { commitFramerate() } }
+                            .onDisappear(perform: commitFramerate)
+                    } else {
+                        Button("\(animation.framerate) fps") {
+                            playing = false
+                            fpsDraft = String(animation.framerate)
+                        }
+                        .buttonStyle(.borderless)
+                        .monospacedDigit()
+                        .accessibilityLabel("Frame Rate")
+                        .accessibilityValue(String(animation.framerate))
+                    }
+                    Spacer()
+                    Button("Add Frame", systemImage: "plus.square") {
+                        guard let keyTarget else { return }
                         playing = false
-                        fpsDraft = String(animation.framerate)
+                        document.edit("Add Frame") {
+                            document.stack.addKeyframe(on: keyTarget, at: document.time, copying: false)
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .monospacedDigit()
-                    .accessibilityLabel("Frame Rate")
-                    .accessibilityValue(String(animation.framerate))
+                    .labelStyle(.iconOnly)
+                    .disabled(keyTarget == nil)
                 }
-                Spacer()
-            }
-            // a field being edited is taller than the text it replaces
-            .frame(height: 34)
-            .padding(.horizontal)
+                // a field being edited is taller than the text it replaces
+                .frame(height: Self.headerHeight)
+                .padding(.horizontal)
 
-            if keys.isEmpty {
-                let target = document.selection
-                    .flatMap { document.stack.layers.layer(id: $0) }
-                    .flatMap { $0.kind == .paint ? $0.id : nil }
-                HStack {
-                    Button("Start Timeline", systemImage: "film.stack") {
-                        guard let target else { return }
-                        document.edit("Start Timeline") {
-                            document.stack.animate(target)
-                            // a second at 24 fps
-                            document.stack.animation.range = 0...23
+                let keys = document.stack.keyframeTimes
+                let start = animation.range.lowerBound
+                // keyframes past the playback range still show, dimmed
+                let frames = start...max(animation.range.upperBound, keys.max() ?? start)
+                let firstKey = keys.min()
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(frames, id: \.self) { t in
+                            KeyCell(isKey: keys.contains(t), held: firstKey.map { t > $0 } ?? false,
+                                    isFirstKey: t == firstKey, isCurrent: t == document.time)
+                                .opacity(animation.range.contains(t) ? 1 : 0.4)
+                                .id(t)
                         }
-                        document.time = 0
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(target == nil)
-                    if target == nil {
-                        Text("Select a paint layer")
-                            .foregroundStyle(.secondary)
-                    }
+                    .scrollTargetLayout()
+                    .contentShape(Rectangle())
+                    // minimum distance 0 so a tap seeks too, and it wins over the scroll view's pan
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("frames"))
+                        .onChanged { value in
+                            playing = false
+                            scrub(to: value.location.x, in: frames)
+                        })
+                    .padding(.horizontal, Self.inset)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.rowHeight)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 0) {
-                            ForEach(frames, id: \.self) { t in
-                                KeyCell(isKey: keys.contains(t), held: firstKey.map { t > $0 } ?? false,
-                                        isFirstKey: t == firstKey, isCurrent: t == document.time)
-                                    .opacity(animation.range.contains(t) ? 1 : 0.4)
-                                    .id(t)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        // minimum distance 0 so a tap seeks too, and it wins over the scroll view's pan
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("frames"))
-                            .onChanged { value in
-                                playing = false
-                                scrub(to: value.location.x, in: frames)
-                            })
-                        .padding(.horizontal, Self.inset)
-                    }
-                    .coordinateSpace(.named("frames"))
-                    .scrollPosition($scroll)
-                    .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.width) { viewWidth = $1 }
-                    .onAppear { proxy.scrollTo(document.time, anchor: .center) }
-                    .onChange(of: document.time) {
-                        if playing { proxy.scrollTo(document.time, anchor: .center) }
-                    }
+                .coordinateSpace(.named("frames"))
+                .scrollPosition($scroll)
+                .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.width) { viewWidth = $1 }
+                .onAppear { scroll.scrollTo(id: document.time, anchor: .center) }
+                .onChange(of: document.time) {
+                    if playing { scroll.scrollTo(id: document.time, anchor: .center) }
                 }
                 .accessibilityElement()
                 .accessibilityLabel("Timeline")
@@ -126,11 +115,22 @@ struct FramesPanel: View {
                     @unknown default: break
                     }
                 }
+            } else {
+                Button("Start Timeline", systemImage: "film.stack") {
+                    document.edit("Start Timeline") {
+                        // a second at 24 fps
+                        document.stack.animation = KraKit.Animation(framerate: 24, range: 0...23, currentTime: 0)
+                    }
+                    document.time = 0
+                }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.headerHeight + 8 + Self.rowHeight)
             }
         }
         .padding(.vertical)
         .task(id: playing) {
-            guard playing else { return }
+            guard playing, let animation = document.stack.animation else { return }
             let range = animation.range
             let clock = ContinuousClock()
             let step = Duration.seconds(1) / max(animation.framerate, 1)
@@ -167,8 +167,8 @@ struct FramesPanel: View {
         fpsDraft = nil
         guard let typed = Int(text) else { return }
         let fps = min(max(typed, 1), 120)
-        if fps != document.stack.animation.framerate {
-            document.edit("Frame Rate") { document.stack.animation.framerate = fps }
+        if fps != document.stack.animation?.framerate {
+            document.edit("Frame Rate") { document.stack.animation?.framerate = fps }
         }
     }
 
