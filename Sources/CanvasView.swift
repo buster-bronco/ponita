@@ -86,7 +86,10 @@ struct CanvasView: View {
         .contentShape(Rectangle())
         // an overlay, so showing it doesn't resize the container and move the canvas
         .overlay(alignment: .bottom) {
-            if let document, tool == .marquee {
+            if tool == .brush, let index = brushes.firstIndex(where: { $0.id == brushID }) {
+                BrushBar(brush: $brushes[index], erasing: $erasing)
+                    .padding(.bottom, 16)
+            } else if let document, tool == .marquee {
                 Group {
                     if let surface = transforming?.surface {
                         TransformOptions(
@@ -152,7 +155,7 @@ struct CanvasView: View {
                 withAnimation(.snappy) { transform = ViewTransform() }
             }
             // presets open from the brush once it's the active tool
-            Button("Brush", systemImage: tool == .brush && !erasing ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
+            Button("Brush", systemImage: tool == .brush ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
                 if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
             }
                 .popover(isPresented: $showingBrushes) {
@@ -160,9 +163,6 @@ struct CanvasView: View {
                         .frame(minWidth: 500, minHeight: 400)
                         .presentationCompactAdaptation(.popover)
                 }
-            Button("Eraser", systemImage: tool == .brush && erasing ? "eraser.fill" : "eraser") {
-                if tool == .brush { erasing.toggle() } else { tool = .brush; erasing = true }
-            }
             Toggle("Marquee", systemImage: "lasso", isOn: Binding(
                 get: { tool == .marquee },
                 set: { tool = $0 ? .marquee : .brush }))
@@ -235,7 +235,8 @@ struct CanvasView: View {
                     let target = document.strokeTarget()
                     strokeTarget = target?.surface
                     strokeKeyEdit = target?.keyEdit
-                    strokeTarget?.begin(at: sample, brush: brush, erasing: erasing,
+                    strokeTarget?.begin(at: sample, brush: brush,
+                                        erasing: erasing || brush.compositeOp == "erase",
                                         alphaLocked: document.stack.alphaLocked(document.selection),
                                         clip: document.selectionArea)
                 case .marquee:

@@ -30,6 +30,44 @@ struct MarqueeOptions: View {
     }
 }
 
+/// the brush tool's options: eraser mode, size and opacity; collapses to a size pill
+struct BrushBar: View {
+    @Binding var brush: Brush
+    @Binding var erasing: Bool
+    @AppStorage("brushBarExpanded") private var expanded = true
+
+    var body: some View {
+        // an erase preset erases regardless, so the toggle stays on
+        let presetErases = brush.compositeOp == "erase"
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                    if !expanded {
+                        Text("\(Int(brush.diameter.rounded())) px")
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .accessibilityLabel(expanded ? "Hide Brush Controls" : "Show Brush Controls")
+            if expanded {
+                BrushControls(brush: $brush)
+                    .frame(width: 360)
+            }
+            Toggle("Eraser", systemImage: "eraser", isOn: presetErases ? .constant(true) : $erasing)
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .disabled(presetErases)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .tint(.primary)
+    }
+}
+
 /// the options row while transforming lifted pixels
 struct TransformOptions: View {
     @Binding var lockWidth: Bool
