@@ -154,6 +154,12 @@ struct LayerList: View {
                     editingGenerator = nil
                 })
         }
+        // groups around the selection start open so its row shows
+        .onAppear {
+            if let selection = document.selection {
+                openGroups.formUnion(document.stack.layers.ancestors(of: selection) ?? [])
+            }
+        }
         .task {
             let rendered = LayerBackdrops.render(stack.layers, stack: stack)
             withAnimation(.easeOut(duration: 0.25)) { backdrops = rendered }
