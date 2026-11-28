@@ -73,7 +73,8 @@ extension Brush {
             let sensors = preset.curveOption("Texture/Strength/")?.sensors.map(\.id) ?? []
             lost.append("grain texture \(texture.patternName), strength from \(sensors.isEmpty ? "nothing" : sensors.joined(separator: "+"))")
         }
-        if let op = preset.string("CompositeOp"), op != "normal" { lost.append("blend mode \(op)") }
+        let compositeOp = preset.string("CompositeOp") ?? "normal"
+        if !["normal", "erase"].contains(compositeOp) { lost.append("blend mode \(compositeOp)") }
         if preset.bool("PaintOpSettings/isAirbrushing") == true { lost.append("airbrush") }
         if preset.bool("MaskingBrush/Enabled") == true { lost.append("masking brush") }
 
@@ -86,6 +87,7 @@ extension Brush {
             opacity: opacityOption?.strength ?? 1,
             opacityCurve: opacityCurve,
             color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
+            compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))
     }

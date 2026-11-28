@@ -44,8 +44,8 @@ struct BrushSource: Sendable {
     let unsupported: [String]
 }
 
-/// A round brush tip. Has no erase flag: erasing is a stroke-time mode,
-/// so any brush can erase with its own shape.
+/// A round brush tip. Eraser mode lets any brush erase with its own shape;
+/// a preset whose `compositeOp` is "erase" always erases.
 struct Brush: Sendable, Identifiable {
     enum Edge: Sendable { case hard, soft }
 
@@ -63,6 +63,8 @@ struct Brush: Sendable, Identifiable {
     /// Pressure shape of the opacity, 0…1; multiplied by `opacity`.
     var opacityCurve: Curve
     var color: CGColor
+    /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
+    var compositeOp = "normal"
     /// nil for brushes not imported from a preset
     var source: BrushSource? = nil
 

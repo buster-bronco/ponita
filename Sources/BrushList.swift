@@ -12,7 +12,7 @@ struct BrushList: View {
             List(brushes) { brush in
                 let isSelected = brush.id == selection
                 HStack {
-                    Label(brush.name, systemImage: "paintbrush.pointed")
+                    Label(brush.name, systemImage: brush.compositeOp == "erase" ? "eraser" : "paintbrush.pointed")
                         .lineLimit(1)
                     Spacer()
                     Text("\(Int(brush.diameter.rounded())) px")
@@ -40,6 +40,8 @@ struct BrushList: View {
             if let index = brushes.firstIndex(where: { $0.id == selection }) {
                 Divider()
                 BrushControls(brush: $brushes[index])
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
             }
         }
         .tint(.primary)
@@ -47,7 +49,7 @@ struct BrushList: View {
 }
 
 /// size and opacity of one brush
-private struct BrushControls: View {
+struct BrushControls: View {
     @Binding var brush: Brush
 
     static let sizeRange: ClosedRange<CGFloat> = 1...1000
@@ -70,8 +72,6 @@ private struct BrushControls: View {
             SliderRow(title: "Opacity", value: $brush.opacity, range: 0...1,
                       text: Double(brush.opacity).formatted(.percent.precision(.fractionLength(0))))
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
     }
 }
 
