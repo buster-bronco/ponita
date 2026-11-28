@@ -6,7 +6,7 @@ import KraKit
 struct LayerStack {
     let size: CGSize
     var layers: [Layer]
-    let animation: KraKit.Animation
+    var animation: KraKit.Animation
     /// Pixels of each paint layer that could be decoded.
     /// An animated layer's entry is the keyframe showing at the time last passed to `seek`.
     private(set) var surfaces: [Layer.ID: PaintSurface]
@@ -57,6 +57,17 @@ struct LayerStack {
             guard let entries = frames[layer.id] else { continue }
             surfaces[layer.id] = layer.keyframes?.active(at: time).flatMap { entries[$0.frame] }
         }
+    }
+
+    /// Makes paint layer `id` animated: its pixels become a keyframe at frame 0, under the
+    /// layer's own entry name as a first keyframe's is in .kra.
+    mutating func animate(_ id: Layer.ID) {
+        guard var layer = layers.layer(id: id), layer.kind == .paint, !layer.isAnimated,
+              let surface = surfaces[id] ?? PaintSurface(size: size) else { return }
+        layer.keyframes = [Layer.Keyframe(time: 0, frame: layer.filename, x: layer.x, y: layer.y)]
+        layers.replace(layer)
+        frames[id] = [layer.filename: surface]
+        seek(to: 0)
     }
 
     /// Times holding a keyframe on any layer.

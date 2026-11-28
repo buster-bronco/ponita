@@ -112,7 +112,8 @@ final class Document {
     /// selection-only changes aren't steps
     private func record(_ name: String, from before: LayerTreeEdit.Snapshot) {
         let after = snapshot
-        guard after.stack.layers != before.stack.layers else { return }
+        guard after.stack.layers != before.stack.layers
+                || after.stack.animation != before.stack.animation else { return }
         history.record(LayerTreeEdit(name: name, before: before, after: after))
     }
 }

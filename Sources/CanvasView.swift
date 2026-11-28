@@ -119,10 +119,10 @@ struct CanvasView: View {
                         }
                     }
                     .accessibilityLabel("Timeline, frame \(document.time)")
-                    .popover(isPresented: $showingTimeline) {
+                    .popover(isPresented: $showingTimeline, arrowEdge: .bottom) {
                         FramesPanel()
                             .environment(document)
-                            .frame(minWidth: 500)
+                            .frame(width: 500)
                             .presentationCompactAdaptation(.popover)
                     }
                 }

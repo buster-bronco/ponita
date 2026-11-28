@@ -2,14 +2,21 @@ import SwiftUI
 import KraKit
 
 /// the document's frames as one row merging every layer's keyframes
-/// dragging the ruler scrubs; tapping a frame jumps to it
-/// play loops the playback range
+/// dragging along it scrubs; play loops the playback range
 struct FramesPanel: View {
     @Environment(Document.self) private var document
     /// lives with the popover, so dismissing it stops playback
     @State private var playing = false
+    /// the frame rate being typed; nil shows it as text
+    @State private var fpsDraft: String?
+    @FocusState private var fpsFocused: Bool
+    @State private var scroll = ScrollPosition()
+    @State private var viewWidth: CGFloat = 0
 
     static let cellWidth: CGFloat = 18
+    /// the empty state fills the same height so the popover keeps its size
+    static let rowHeight: CGFloat = 36
+    private static let inset: CGFloat = 16
 
     var body: some View {
         let animation = document.stack.animation
@@ -29,59 +36,95 @@ struct FramesPanel: View {
                 Text("Frame \(document.time)")
                     .font(.headline)
                     .monospacedDigit()
-                Text("\(animation.framerate) fps")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if keys.isEmpty {
-                    Text("No keyframes")
-                        .foregroundStyle(.secondary)
+                if fpsDraft != nil {
+                    TextField("Frame Rate", text: Binding { fpsDraft ?? "" } set: { fpsDraft = $0 })
+                        .keyboardType(.numberPad)
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 64)
+                        .focused($fpsFocused)
+                        .onAppear { fpsFocused = true }
+                        .onSubmit(commitFramerate)
+                        .onChange(of: fpsFocused) { if !fpsFocused { commitFramerate() } }
+                        .onDisappear(perform: commitFramerate)
+                } else {
+                    Button("\(animation.framerate) fps") {
+                        playing = false
+                        fpsDraft = String(animation.framerate)
+                    }
+                    .buttonStyle(.borderless)
+                    .monospacedDigit()
+                    .accessibilityLabel("Frame Rate")
+                    .accessibilityValue(String(animation.framerate))
                 }
+                Spacer()
             }
+            // a field being edited is taller than the text it replaces
+            .frame(height: 34)
             .padding(.horizontal)
 
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            ForEach(frames, id: \.self) { t in
-                                RulerCell(time: t, isCurrent: t == document.time)
-                            }
+            if keys.isEmpty {
+                let target = document.selection
+                    .flatMap { document.stack.layers.layer(id: $0) }
+                    .flatMap { $0.kind == .paint ? $0.id : nil }
+                HStack {
+                    Button("Start Timeline", systemImage: "film.stack") {
+                        guard let target else { return }
+                        document.edit("Start Timeline") {
+                            document.stack.animate(target)
+                            // a second at 24 fps
+                            document.stack.animation.range = 0...23
                         }
-                        // minimum distance 0 so it wins over the scroll view's pan
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            playing = false
-                            seek(Int(value.location.x / Self.cellWidth) + start, in: frames)
-                        })
+                        document.time = 0
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(target == nil)
+                    if target == nil {
+                        Text("Select a paint layer")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.rowHeight)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
                         HStack(spacing: 0) {
                             ForEach(frames, id: \.self) { t in
                                 KeyCell(isKey: keys.contains(t), held: firstKey.map { t > $0 } ?? false,
                                         isFirstKey: t == firstKey, isCurrent: t == document.time)
                                     .opacity(animation.range.contains(t) ? 1 : 0.4)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        playing = false
-                                        document.time = t
-                                    }
                                     .id(t)
                             }
                         }
+                        .contentShape(Rectangle())
+                        // minimum distance 0 so a tap seeks too, and it wins over the scroll view's pan
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("frames"))
+                            .onChanged { value in
+                                playing = false
+                                scrub(to: value.location.x, in: frames)
+                            })
+                        .padding(.horizontal, Self.inset)
                     }
-                    .padding(.horizontal)
+                    .coordinateSpace(.named("frames"))
+                    .scrollPosition($scroll)
+                    .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.width) { viewWidth = $1 }
+                    .onAppear { proxy.scrollTo(document.time, anchor: .center) }
+                    .onChange(of: document.time) {
+                        if playing { proxy.scrollTo(document.time, anchor: .center) }
+                    }
                 }
-                .onAppear { proxy.scrollTo(document.time, anchor: .center) }
-                .onChange(of: document.time) {
-                    if playing { proxy.scrollTo(document.time, anchor: .center) }
-                }
-            }
-            .accessibilityElement()
-            .accessibilityLabel("Timeline")
-            .accessibilityValue("Frame \(document.time)")
-            .accessibilityAdjustableAction { direction in
-                playing = false
-                switch direction {
-                case .increment: seek(document.time + 1, in: frames)
-                case .decrement: seek(document.time - 1, in: frames)
-                @unknown default: break
+                .accessibilityElement()
+                .accessibilityLabel("Timeline")
+                .accessibilityValue("Frame \(document.time)")
+                .accessibilityAdjustableAction { direction in
+                    playing = false
+                    switch direction {
+                    case .increment: seek(document.time + 1, in: frames)
+                    case .decrement: seek(document.time - 1, in: frames)
+                    @unknown default: break
+                    }
                 }
             }
         }
@@ -102,34 +145,36 @@ struct FramesPanel: View {
         }
     }
 
+    /// `x` is across the visible row. a row wider than the view works as a slider over every
+    /// frame, scrolling so the chosen frame sits under the finger
+    private func scrub(to x: CGFloat, in frames: ClosedRange<Int>) {
+        let count = CGFloat(frames.count)
+        let contentWidth = count * Self.cellWidth + 2 * Self.inset
+        guard contentWidth > viewWidth else {
+            seek(Int(((x - Self.inset) / Self.cellWidth).rounded(.down)) + frames.lowerBound, in: frames)
+            return
+        }
+        // centres of the first and last frame when scrolled to either end
+        let end = Self.inset + Self.cellWidth / 2
+        let fraction = min(max((x - end) / (viewWidth - 2 * end), 0), 1)
+        scroll.scrollTo(x: fraction * (contentWidth - viewWidth))
+        seek(frames.lowerBound + Int((fraction * (count - 1)).rounded()), in: frames)
+    }
+
+    /// typed values outside 1...120 are clamped
+    private func commitFramerate() {
+        guard let text = fpsDraft else { return }
+        fpsDraft = nil
+        guard let typed = Int(text) else { return }
+        let fps = min(max(typed, 1), 120)
+        if fps != document.stack.animation.framerate {
+            document.edit("Frame Rate") { document.stack.animation.framerate = fps }
+        }
+    }
+
     private func seek(_ time: Int, in frames: ClosedRange<Int>) {
         let clamped = min(max(time, frames.lowerBound), frames.upperBound)
         if clamped != document.time { document.time = clamped }
-    }
-}
-
-/// frame number every 5 frames, a tick between
-private struct RulerCell: View {
-    let time: Int
-    let isCurrent: Bool
-
-    var body: some View {
-        let labelled = time.isMultiple(of: 5)
-        Rectangle()
-            .fill(.secondary)
-            .frame(width: 1, height: labelled ? 8 : 4)
-            .frame(width: FramesPanel.cellWidth, height: 22, alignment: .bottomLeading)
-            .overlay(alignment: .topLeading) {
-                if labelled {
-                    // spills into the next cells, which have no label
-                    Text("\(time)")
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-            }
-            .background(isCurrent ? Color.accentColor.opacity(0.3) : .clear)
     }
 }
 
@@ -155,7 +200,8 @@ private struct KeyCell: View {
                     .frame(width: 9, height: 9)
             }
         }
-        .frame(width: FramesPanel.cellWidth, height: 30)
+        .frame(width: FramesPanel.cellWidth, height: FramesPanel.rowHeight)
         .background(isCurrent ? Color.accentColor.opacity(0.3) : .clear)
     }
 }
+
