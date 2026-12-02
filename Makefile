@@ -25,7 +25,7 @@ build: gen
 	@set -o pipefail; \
 	xcodebuild -scheme Ponita -destination 'platform=iOS Simulator,name=$(SIM)' \
 		-derivedDataPath build -quiet build 2>&1 \
-		| grep -v -e '^Failed frontend command' -e 'swift-frontend '   # drop compiler invocation dumps
+		| { grep -v -e '^Failed frontend command' -e 'swift-frontend ' || true; }   # drop compiler invocation dumps; a silent build leaves grep nothing to print
 	@echo "Build OK"
 
 # boots the simulator and installs the app without launching it (VS Code's debugger launches it)
@@ -74,6 +74,7 @@ ipad-seed:
 
 test:
 	cd Packages/KraKit && swift test
+	cd Packages/FillKit && swift test
 
 clean:
 	rm -rf build
