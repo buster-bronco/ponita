@@ -81,6 +81,19 @@ final class Document {
         return (surface, LayerTreeEdit(name: "Brush Stroke", before: before, after: snapshot))
     }
 
+    /// records a stroke or fill's pixels with the keyframe `strokeTarget` made for it, as one step
+    /// pixels first, so undo takes a new keyframe away before them
+    func recordPaint(_ name: String, surface: PaintSurface, tile: PixelTile?, keyEdit: LayerTreeEdit?) {
+        var commands: [any Command] = []
+        if let tile { commands.append(PixelEdit(name: name, surface: surface, tile: tile)) }
+        if let keyEdit { commands.append(keyEdit) }
+        if commands.count > 1 {
+            record(CommandGroup(name: name, commands: commands))
+        } else if let command = commands.first {
+            record(command)
+        }
+    }
+
     /// makes `change` to `stack` and `selection` one undo step
     /// inside a session it becomes part of that session's step instead
     @discardableResult

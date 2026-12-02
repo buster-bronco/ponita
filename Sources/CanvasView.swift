@@ -2,7 +2,7 @@ import SwiftUI
 import KraKit
 
 struct CanvasView: View {
-    enum Tool { case brush, marquee }
+    enum Tool { case brush, marquee, fill }
 
     @State private var showingLayers = false
     @State private var showingTimeline = false
@@ -32,6 +32,16 @@ struct CanvasView: View {
 
     /// a stroke or lasso is underway
     private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty }
+
+    // filling
+    @AppStorage("fillOptions") private var storedFillOptions = Data()
+    private var fillOptions: Binding<FillOptions> {
+        Binding {
+            (try? JSONDecoder().decode(FillOptions.self, from: storedFillOptions)) ?? FillOptions()
+        } set: {
+            storedFillOptions = (try? JSONEncoder().encode($0)) ?? Data()
+        }
+    }
 
     // transforming
     @State private var transforming: TransformSession?
@@ -88,6 +98,9 @@ struct CanvasView: View {
         .overlay(alignment: .bottom) {
             if tool == .brush, let index = brushes.firstIndex(where: { $0.id == brushID }) {
                 BrushBar(brush: $brushes[index], erasing: $erasing)
+                    .padding(.bottom, 16)
+            } else if tool == .fill {
+                FillBar(options: fillOptions)
                     .padding(.bottom, 16)
             } else if let document, tool == .marquee {
                 Group {
@@ -167,6 +180,10 @@ struct CanvasView: View {
                 get: { tool == .marquee },
                 set: { tool = $0 ? .marquee : .brush }))
                 .toggleStyle(.button)
+            Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
+                get: { tool == .fill },
+                set: { tool = $0 ? .fill : .brush }))
+                .toggleStyle(.button)
             Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                 .popover(isPresented: $showingLayers) {
                     if let document {
@@ -192,6 +209,10 @@ struct CanvasView: View {
         .onChange(of: document?.time) { if let document { applyTransform(document) } }
         .onChange(of: showingLayers) { if showingLayers, let document { applyTransform(document) } }
         .onDisappear { if let document { applyTransform(document) } }
+    }
+
+    private static var fillIcon: String {
+        if #available(iOS 26, *) { "paint.bucket.classic" } else { "drop.halffull" }
     }
 
     private func canvas(_ document: Document) -> some View {
@@ -241,6 +262,9 @@ struct CanvasView: View {
                                         clip: document.selectionArea)
                 case .marquee:
                     lasso = [sample.point]
+                case .fill:
+                    document.fill(at: sample.point, options: fillOptions.wrappedValue,
+                                  color: brush.color, opacity: brush.opacity)
                 }
             },
             onExtend: { samples in
@@ -262,16 +286,9 @@ struct CanvasView: View {
             },
             onEnd: {
                 // a cancelled stroke stays painted too, so it's recorded the same way
-                // pixels first, so undo takes a new keyframe away before them
-                var commands: [any Command] = []
-                if let surface = strokeTarget, let tile = surface.end() {
-                    commands.append(PixelEdit(name: "Brush Stroke", surface: surface, tile: tile))
-                }
-                if let strokeKeyEdit { commands.append(strokeKeyEdit) }
-                if commands.count > 1 {
-                    document.record(CommandGroup(name: "Brush Stroke", commands: commands))
-                } else if let command = commands.first {
-                    document.record(command)
+                if let surface = strokeTarget {
+                    document.recordPaint("Brush Stroke", surface: surface, tile: surface.end(),
+                                         keyEdit: strokeKeyEdit)
                 }
                 strokeTarget = nil
                 strokeKeyEdit = nil

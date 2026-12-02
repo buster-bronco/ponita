@@ -1,0 +1,48 @@
+import Testing
+@testable import FillKit
+
+private let white: [UInt8] = [255, 255, 255, 255]
+private let black: [UInt8] = [0, 0, 0, 255]
+
+/// a white image with `color` set on the pixels where `paint` is true
+private func image(_ color: [UInt8] = black, size: Int = 20, paint: (Int, Int) -> Bool) -> RGBAImage {
+    var pixels: [UInt8] = []
+    for y in 0..<size {
+        for x in 0..<size { pixels += paint(x, y) ? color : white }
+    }
+    return RGBAImage(width: size, height: size, pixels: pixels)
+}
+
+/// a one-pixel square outline from 5 to 14
+private func ring(x: Int, y: Int) -> Bool {
+    (5...14).contains(x) && (5...14).contains(y) && (x == 5 || x == 14 || y == 5 || y == 14)
+}
+
+@Test func contiguousFillStopsAtBorderUntilThresholdPassesIt() {
+    let grey: [UInt8] = [200, 200, 200, 255]
+    let picture = image(grey, paint: ring)
+    var fill = RegionFill()
+    let inside = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
+    #expect(inside[10, 10] == 255)
+    #expect(inside[1, 1] == 0)
+    fill.threshold = 30
+    #expect(fill.mask(in: picture, x: 10, y: 10, contiguous: true)[1, 1] == 255)
+}
+
+@Test func similarColorsReachDisjointRegions() {
+    let picture = image(paint: ring)
+    let mask = RegionFill().mask(in: picture, x: 10, y: 10, contiguous: false)
+    #expect(mask[1, 1] == 255)
+    #expect(mask[5, 5] == 0)
+}
+
+@Test func lowSpreadFadesSimilarColors() {
+    let offWhite: [UInt8] = [245, 245, 245, 255]
+    let picture = image(offWhite) { x, _ in x >= 10 }
+    var fill = RegionFill()
+    fill.threshold = 20
+    fill.spread = 0
+    let mask = fill.mask(in: picture, x: 2, y: 2, contiguous: true)
+    #expect(mask[2, 2] == 255)
+    #expect((1..<255).contains(mask[15, 2]))
+}

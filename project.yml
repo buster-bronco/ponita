@@ -7,6 +7,8 @@ options:
 packages:
   KraKit:                             # local package
     path: Packages/KraKit
+  FillKit:
+    path: Packages/FillKit
 
 targets:
   Ponita:
@@ -18,6 +20,7 @@ targets:
         type: folder
     dependencies:
       - package: KraKit
+      - package: FillKit
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad

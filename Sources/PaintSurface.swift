@@ -1,4 +1,5 @@
 import CoreGraphics
+import FillKit
 import Observation
 
 /// One input point of a stroke, already in image pixel coordinates.
@@ -121,6 +122,45 @@ final class PaintSurface {
         let rect = stroke.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
             .integral.intersection(CGRect(origin: .zero, size: size))
         return tile(from: stroke.before, in: rect)
+    }
+
+    // MARK: Filling
+
+    /// paints `color` through `mask`, a coverage mask the surface's size; nil covers everything
+    /// returns the pixels it covered as they were before, or nil if it changed nothing
+    func fill(_ mask: Mask?, color: CGColor, opacity: CGFloat, alphaLocked: Bool, clip: CGPath?) -> PixelTile? {
+        let bounds = CGRect(origin: .zero, size: size)
+        var rect = bounds
+        if let mask {
+            guard let covered = mask.bounds else { return nil }
+            rect = CGRect(x: covered.x, y: covered.y, width: covered.width, height: covered.height)
+        }
+        if let clip { rect = rect.intersection(clip.boundingBoxOfPath.integral) }
+        rect = rect.intersection(bounds)
+        guard !rect.isEmpty else { return nil }
+        let before = snapshot
+
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let clip {
+            context.addPath(clip)
+            context.clip()
+        }
+        if let mask {
+            guard let image = mask.cropped(to: PixelRect(x: Int(rect.minX), y: Int(rect.minY),
+                                                         width: Int(rect.width), height: Int(rect.height))).image
+            else { return nil }
+            // flipped about the rect's middle, so the mask's first row lands on the rect's top
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.clip(to: rect, mask: image)
+        }
+        context.setBlendMode(alphaLocked ? .sourceAtop : .normal)
+        context.setAlpha(opacity)
+        context.setFillColor(color)
+        context.fill(rect)
+        refresh()
+        return tile(from: before, in: rect)
     }
 
     // MARK: Moving pixels

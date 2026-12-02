@@ -32,7 +32,7 @@ struct LayerDetail: View {
                         if naming { document.beginEdit("Rename") } else { document.commitEdit() }
                     }
                     .onDisappear { if naming { document.commitEdit() } }
-                ColorLabelPicker(selection: $layer.colorLabel)
+                ColorLabelPicker(isSelected: { $0 == layer.colorLabel }, choose: { layer.colorLabel = $0 })
                 // one drag is one opacity change
                 SliderRow(title: "Opacity", value: opacity, range: 0...1,
                           text: layer.opacityFraction.formatted(.percent.precision(.fractionLength(0)))) {
@@ -140,14 +140,17 @@ private struct Checkerboard: View {
     }
 }
 
-private struct ColorLabelPicker: View {
-    @Binding var selection: Layer.ColorLabel
+/// a row of label swatches; `isSelected` rings a swatch and tapping one calls `choose`
+struct ColorLabelPicker: View {
+    var labels = Layer.ColorLabel.allCases
+    let isSelected: (Layer.ColorLabel) -> Bool
+    let choose: (Layer.ColorLabel) -> Void
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Layer.ColorLabel.allCases) { label in
+            ForEach(labels) { label in
                 Button {
-                    selection = label
+                    choose(label)
                 } label: {
                     swatch(label)
                         // shrinks when deep group nesting leaves too little width
@@ -155,14 +158,14 @@ private struct ColorLabelPicker: View {
                         .frame(maxWidth: 24, maxHeight: 24)
                         .padding(3)
                         .overlay {
-                            if label == selection { Circle().strokeBorder(.primary, lineWidth: 2) }
+                            if isSelected(label) { Circle().strokeBorder(.primary, lineWidth: 2) }
                         }
                         .contentShape(Circle())
                 }
                 // borderless so only the swatch reacts
                 .buttonStyle(.borderless)
                 .accessibilityLabel(label.name)
-                .accessibilityAddTraits(label == selection ? .isSelected : [])
+                .accessibilityAddTraits(isSelected(label) ? .isSelected : [])
             }
         }
     }
