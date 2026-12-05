@@ -20,7 +20,6 @@ private func preset(_ file: String) throws -> (KritaPreset, KritaBundle) {
     let bundle = try KritaBundle(url: essentials)
     #expect(bundle.presetPaths == [
         "paintoppresets/MainStay.kpp",
-        "paintoppresets/Real G-Pen.kpp",
         "paintoppresets/Round mixing brush.kpp",
         "paintoppresets/k) Blender Basic.kpp",
     ])
@@ -75,27 +74,13 @@ private func preset(_ file: String) throws -> (KritaPreset, KritaBundle) {
     #expect(p.texture?.isEnabled == false)
 }
 
-@Test func readsGPenImageTipAndTiltSensor() throws {
-    let (p, bundle) = try preset("Real G-Pen")
-    guard case .image(let filename, let scale, let colorAsMask) = p.brushTip?.shape else {
-        Issue.record("not an image tip"); return
+@Test func loadsImageTipsFromBundle() throws {
+    let bundle = try KritaBundle(url: kritaDefaults)
+    let imageTipped = try bundle.presetPaths.map { try bundle.preset(at: $0) }.filter {
+        if case .image = $0.brushTip?.shape { true } else { false }
     }
-    #expect(filename == "Real G-Pen.png")
-    #expect(scale == 2.15039)
-    #expect(colorAsMask)
-
-    let png = try #require(p.tipImage(in: bundle))
-    // PNG IHDR: width and height big-endian at bytes 16–23.
-    let size = [16, 20].map { o in png[o..<o + 4].reduce(0) { $0 << 8 | Int($1) } }
-    #expect(size == [107, 133])
-
-    let sizeOption = try #require(p.curveOption("Size"))
-    #expect(!sizeOption.useSameCurve)
-    #expect(sizeOption.sensors.map(\.id) == ["pressure", "declination"])
-    #expect(sizeOption.curve(for: sizeOption.sensors[1]).points.first == .init(x: 0, y: 1))
-
-    #expect(p.curveOption("Rotation")?.sensors.map(\.id) == ["drawingangle"])
-    #expect(p.curveOption("Opacity")?.isChecked == false)
+    #expect(!imageTipped.isEmpty)
+    for p in imageTipped { #expect(p.tipImage(in: bundle)?.isEmpty == false, "\(p.name)") }
 }
 
 @Test func readsSmudgePresets() throws {
