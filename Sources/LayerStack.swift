@@ -128,6 +128,28 @@ struct LayerStack {
         layers.layer(id: id)?.keyframes?.contains { $0.time == time } ?? false
     }
 
+    /// `layers`, or every layer, drawn together at canvas size
+    func render(_ layers: [Layer]? = nil) -> CGImage? {
+        let renderer = ImageRenderer(content: LayerStackView(layers: layers ?? self.layers, stack: self)
+            .compositingGroup()
+            .frame(width: size.width, height: size.height))
+        renderer.scale = 1
+        return renderer.cgImage
+    }
+
+    /// every paint layer's surfaces, by layer filename or keyframe frame
+    var entries: [String: PaintSurface] {
+        var entries: [String: PaintSurface] = [:]
+        for layer in layers.flattened where layer.kind == .paint {
+            if let frames = frames[layer.id] {
+                entries.merge(frames) { first, _ in first }
+            } else if let surface = surfaces[layer.id] {
+                entries[layer.filename] = surface
+            }
+        }
+        return entries
+    }
+
     /// Times holding a keyframe on any layer.
     var keyframeTimes: Set<Int> {
         Set(layers.flattened.flatMap { $0.keyframes?.map(\.time) ?? [] })

@@ -75,6 +75,8 @@ final class PaintSurface {
     }
 
     let format: SurfaceFormat
+    /// counts pixel changes
+    @ObservationIgnored private(set) var revision = 0
     @ObservationIgnored private let context: CGContext
     @ObservationIgnored private var stroke: Stroke?
 
@@ -400,6 +402,7 @@ final class PaintSurface {
     }
 
     private func refresh() {
+        revision += 1
         if let image = context.makeImage() { snapshot = image }
     }
 }

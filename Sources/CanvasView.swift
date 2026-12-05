@@ -10,8 +10,17 @@ struct CanvasView: View {
 
     let url: URL // currently open file
     @Environment(FileOps.self) private var ops
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var document: Document?
     @State private var message = "Loading…"
+    @State private var saveFailure: SaveFailure?
+
+    private struct SaveFailure {
+        let message: String
+        /// the save was on the way back to the library
+        let leaving: Bool
+    }
 
     // painting
     /// Presets with this session's size/opacity tweaks, like Krita's
@@ -171,10 +180,26 @@ struct CanvasView: View {
             }
         }
         .navigationTitle(title)
+        .navigationBarBackButtonHidden()
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Ponita", systemImage: "chevron.backward") { Task { await save(leaving: true) } }
+                    .labelStyle(.titleAndIcon)
+                    .disabled(ops.busy != nil)
+            }
             if let document {
                 toolbar(document)
             }
+        }
+        .alert("Couldn't Save", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }),
+               presenting: saveFailure) { failure in
+            Button("Retry") { Task { await save(leaving: failure.leaving) } }
+            if failure.leaving {
+                Button("Discard Changes", role: .destructive) { dismiss() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { failure in
+            Text(failure.message)
         }
         .navigationBarTitleDisplayMode(.inline)
         .gesture(FingerPanGesture { d in navigate { $0.pan(by: d) } })
@@ -190,12 +215,20 @@ struct CanvasView: View {
         .onChange(of: document?.selection) { if let document { applyTransform(document) } }
         .onChange(of: document?.time) { if let document { applyTransform(document) } }
         .onChange(of: showingLayers) { if showingLayers, let document { applyTransform(document) } }
-        .onDisappear { if let document { applyTransform(document) } }
+        .onChange(of: scenePhase) {
+            guard scenePhase == .background else { return }
+            let app = UIApplication.shared
+            let task = app.beginBackgroundTask(withName: "Save")
+            Task {
+                await save()
+                app.endBackgroundTask(task)
+            }
+        }
     }
 
     private var title: String {
         let name = url.deletingPathExtension().lastPathComponent
-        guard let model = document?.readOnly else { return name }
+        guard let model = document?.readOnly else { return document?.hasUnsavedChanges == true ? "• " + name : name }
         return "\(name) · \(model) · view only"
     }
 
@@ -203,6 +236,9 @@ struct CanvasView: View {
     private func toolbar(_ document: Document) -> some ToolbarContent {
         if document.readOnly == nil {
             ToolbarItemGroup(placement: .automatic) {
+                Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
+                    .keyboardShortcut("s")
+                    .disabled(!document.hasUnsavedChanges || drawing || transforming != nil || ops.busy != nil)
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
@@ -335,12 +371,7 @@ struct CanvasView: View {
             },
             onEnd: {
                 // a cancelled stroke stays painted too, so it's recorded the same way
-                if let surface = strokeTarget {
-                    document.recordPaint("Brush Stroke", surface: surface, tile: surface.end(),
-                                         keyEdit: strokeKeyEdit)
-                }
-                strokeTarget = nil
-                strokeKeyEdit = nil
+                endStroke(document)
                 transforming?.drag = nil
                 if !lasso.isEmpty {
                     if tool == .fill {
@@ -355,6 +386,35 @@ struct CanvasView: View {
         .rotationEffect(transform.angle)
         .scaleEffect(transform.zoom)
         .offset(transform.pan)
+    }
+
+    private func endStroke(_ document: Document) {
+        if let surface = strokeTarget {
+            document.recordPaint("Brush Stroke", surface: surface, tile: surface.end(), keyEdit: strokeKeyEdit)
+        }
+        strokeTarget = nil
+        strokeKeyEdit = nil
+    }
+
+    /// saves any changes, finishing what's underway first; back to the library after when `leaving`
+    private func save(leaving: Bool = false) async {
+        if let document, document.readOnly == nil {
+            applyTransform(document)
+            endStroke(document)
+            lasso = []
+            showingLayers = false
+            showingTimeline = false
+            showingBrushes = false
+            if document.hasUnsavedChanges {
+                do {
+                    try await ops.run("Saving…") { try await document.save(to: url) }
+                } catch {
+                    saveFailure = SaveFailure(message: error.localizedDescription, leaving: leaving)
+                    return
+                }
+            }
+        }
+        if leaving { dismiss() }
     }
 
     /// moves the selected area's pixels onto a new layer just above, keeping the selection area

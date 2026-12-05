@@ -20,14 +20,22 @@ struct History {
 
     private(set) var undos: [any Command] = []
     private(set) var redos: [any Command] = []
+    /// undo count where the document matches its file; nil once no undo or redo gets back there
+    private var clean: Int? = 0
+
+    var isClean: Bool { clean == undos.count }
+
+    mutating func markClean() { clean = undos.count }
 
     mutating func record(_ command: any Command) {
+        if let clean, clean > undos.count { self.clean = nil }
         undos.append(command)
         redos.removeAll()
         var bytes = undos.reduce(0) { $0 + $1.cost }
         // always keeps the newest step, even if it alone is over budget
         while undos.count > 1, undos.count > Self.maxSteps || bytes > Self.maxBytes {
             bytes -= undos.removeFirst().cost
+            clean = clean.flatMap { $0 > 0 ? $0 - 1 : nil }
         }
     }
 

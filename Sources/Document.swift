@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import KraKit
 import Observation
 
@@ -20,6 +21,9 @@ final class Document {
     /// the file's flattened image, drawn in place of the layers of a read-only file
     let preview: CGImage?
 
+    /// each entry's surface and revision as last saved, by layer filename or keyframe frame
+    private var saved: [String: (surface: PaintSurface, revision: Int)]
+
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
     private var session: (name: String, before: LayerTreeEdit.Snapshot)?
 
@@ -29,6 +33,36 @@ final class Document {
         self.readOnly = readOnly
         self.preview = preview
         self.time = stack.animation?.currentTime ?? 0
+        self.saved = stack.entries.mapValues { ($0, $0.revision) }
+    }
+
+    var hasUnsavedChanges: Bool { !history.isClean || session != nil }
+
+    /// writes the document over the file at `url`, keeping what ponita doesn't edit
+    func save(to url: URL) async throws {
+        commitEdit()
+        let entries = stack.entries
+        let saving = entries.mapValues { ($0, $0.revision) }
+        let changed = entries.filter { name, surface in
+            saved[name].map { $0.surface !== surface || $0.revision != surface.revision } ?? true
+        }
+        var animation = stack.animation
+        animation?.currentTime = time
+        let save = KraSave(width: Int(stack.size.width), height: Int(stack.size.height),
+                           layers: Self.marking(stack.layers, selected: selection), animation: animation,
+                           pixels: changed.mapValues(\.snapshot), merged: stack.render())
+        try await Task.detached { try KraArchive.save(save, to: url, from: url) }.value
+        saved = saving
+        history.markClean()
+    }
+
+    private static func marking(_ layers: [Layer], selected id: Layer.ID?) -> [Layer] {
+        layers.map { layer in
+            var layer = layer
+            layer.selected = layer.id == id
+            layer.children = layer.children.map { marking($0, selected: id) }
+            return layer
+        }
     }
 
     var canUndo: Bool { session == nil && !history.undos.isEmpty }
