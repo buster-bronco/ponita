@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var importing = false
     @State private var importError: String?
     @State private var ops = FileOps()
+    @State private var cache = CanvasCache()
 
     var body: some View {
         NavigationStack {
@@ -43,6 +44,7 @@ struct ContentView: View {
             .refreshable { reload() }
         }
         .environment(ops)
+        .environment(cache)
         .overlay { FileOpsModal(title: ops.busy) }
         .task { reload() }
         // Files app can change Documents/ while we're away.

@@ -10,6 +10,7 @@ struct CanvasView: View {
 
     let url: URL // currently open file
     @Environment(FileOps.self) private var ops
+    @Environment(CanvasCache.self) private var cache
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var document: Document?
@@ -195,7 +196,10 @@ struct CanvasView: View {
                presenting: saveFailure) { failure in
             Button("Retry") { Task { await save(leaving: failure.leaving) } }
             if failure.leaving {
-                Button("Discard Changes", role: .destructive) { dismiss() }
+                Button("Discard Changes", role: .destructive) {
+                    cache.clear()
+                    dismiss()
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: { failure in
@@ -210,6 +214,7 @@ struct CanvasView: View {
             navigate { $0.rotate(by: delta, about: fromCenter(at)) }
         })
         .task(id: url) { await load() }
+        .onDisappear { cache.keep(transform, for: url) }
         // anything that moves on from the transform applies it, as Krita's tool switch does
         .onChange(of: tool) { if let document { applyTransform(document) } }
         .onChange(of: document?.selection) { if let document { applyTransform(document) } }
@@ -408,6 +413,7 @@ struct CanvasView: View {
             if document.hasUnsavedChanges {
                 do {
                     try await ops.run("Saving…") { try await document.save(to: url) }
+                    cache.saved(url)
                 } catch {
                     saveFailure = SaveFailure(message: error.localizedDescription, leaving: leaving)
                     return
@@ -474,6 +480,11 @@ struct CanvasView: View {
 
     private func load() async {
         let url = url
+        if let entry = cache.entry(for: url) {
+            document = entry.document
+            transform = entry.transform
+            return
+        }
         do {
             let decoded = try await ops.run("Opening…") {
                 try await Task.detached { try LayerStack.decode(url) }.value
@@ -481,6 +492,7 @@ struct CanvasView: View {
             let stack = LayerStack(decoded)
             document = Document(stack: stack, selection: stack.layers.selectedID,
                                 readOnly: decoded.document.unwritableColorSpace, preview: decoded.preview)
+            if let document { cache.store(document, for: url) }
         } catch {
             message = "Couldn't open: \(error)"
         }
