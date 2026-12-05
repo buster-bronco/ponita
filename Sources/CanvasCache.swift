@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// the last opened canvas, kept while its file is unchanged
 @Observable @MainActor
@@ -6,15 +6,37 @@ final class CanvasCache {
     struct Entry {
         let url: URL
         let document: Document
-        var modified: Date?
+        var stamp: Stamp?
         var transform = ViewTransform()
     }
 
-    private(set) var entry: Entry?
+    /// what identifies one version of a file on disk
+    struct Stamp: Equatable {
+        let modified: Date?
+        let size: Int?
+        let id: NSObject?
+
+        init?(_ url: URL) {
+            guard let values = try? url.resourceValues(
+                forKeys: [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey]) else { return nil }
+            modified = values.contentModificationDate
+            size = values.fileSize
+            id = values.fileResourceIdentifier as? NSObject
+        }
+    }
+
+    private var entry: Entry?
+
+    init() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clear() }
+        }
+    }
 
     /// the cached entry for `url` while its file is unchanged; anything else is dropped
     func entry(for url: URL) -> Entry? {
-        guard let entry, entry.url == url, entry.modified != nil, entry.modified == Self.modified(url) else {
+        guard let entry, entry.url == url, entry.stamp != nil, entry.stamp == Stamp(url) else {
             entry = nil
             return nil
         }
@@ -22,13 +44,13 @@ final class CanvasCache {
     }
 
     func store(_ document: Document, for url: URL) {
-        entry = Entry(url: url, document: document, modified: Self.modified(url))
+        entry = Entry(url: url, document: document, stamp: Stamp(url))
     }
 
     /// keeps the entry valid after the app's own write
     func saved(_ url: URL) {
         guard entry?.url == url else { return }
-        entry?.modified = Self.modified(url)
+        entry?.stamp = Stamp(url)
     }
 
     func keep(_ transform: ViewTransform, for url: URL) {
@@ -38,9 +60,5 @@ final class CanvasCache {
 
     func clear() {
         entry = nil
-    }
-
-    private static func modified(_ url: URL) -> Date? {
-        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 }
