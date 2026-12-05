@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -62,4 +63,18 @@ enum Library {
         Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [])
             .map { $0.lowercased() })
     }
+}
+
+/// a file in the library; stays the same file when its url changes
+@Observable @MainActor
+final class CanvasFile: Hashable {
+    var url: URL
+    var name: String { url.deletingPathExtension().lastPathComponent }
+
+    init(_ url: URL) {
+        self.url = url
+    }
+
+    nonisolated static func == (a: CanvasFile, b: CanvasFile) -> Bool { a === b }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }

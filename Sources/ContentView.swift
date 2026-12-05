@@ -6,7 +6,7 @@ import KraKit
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var files: [URL] = []
-    @State private var path: [URL] = []
+    @State private var path: [CanvasFile] = []
     @State private var importing = false
     @State private var creating = false
     @State private var failure: (title: String, message: String)?
@@ -16,7 +16,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List(files, id: \.self) { url in
-                NavigationLink(url.deletingPathExtension().lastPathComponent, value: url)
+                NavigationLink(url.deletingPathExtension().lastPathComponent, value: CanvasFile(url))
             }
             .overlay {
                 if files.isEmpty {
@@ -30,7 +30,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Ponita")
-            .navigationDestination(for: URL.self) { CanvasView(url: $0) }
+            .navigationDestination(for: CanvasFile.self) { CanvasView(file: $0) }
             .toolbar {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
                 Button("New Canvas", systemImage: "plus") { creating = true }
@@ -61,6 +61,7 @@ struct ContentView: View {
         .environment(cache)
         .overlay { FileOpsModal(title: ops.busy) }
         .task { reload() }
+        .onChange(of: path) { if path.isEmpty { reload() } }
         // Files app can change Documents/ while we're away.
         .onChange(of: scenePhase) { if scenePhase == .active { reload() } }
     }
@@ -75,7 +76,7 @@ struct ContentView: View {
                 return url
             }
             reload()
-            path = [url]
+            path = [CanvasFile(url)]
         } catch {
             failure = ("Couldn’t create the canvas", error.localizedDescription)
         }

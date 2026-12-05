@@ -4,7 +4,7 @@ import UIKit
 @Observable @MainActor
 final class CanvasCache {
     struct Entry {
-        let url: URL
+        var url: URL
         let document: Document
         var stamp: Stamp?
         var transform = ViewTransform()
@@ -56,6 +56,12 @@ final class CanvasCache {
     func keep(_ transform: ViewTransform, for url: URL) {
         guard entry?.url == url else { return }
         entry?.transform = transform
+    }
+
+    /// keeps the entry when the app moves its file
+    func moved(from old: URL, to new: URL) {
+        guard entry?.url == old else { return }
+        entry?.url = new
     }
 
     func clear() {

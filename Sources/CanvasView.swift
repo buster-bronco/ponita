@@ -8,7 +8,7 @@ struct CanvasView: View {
     @State private var showingTimeline = false
     @State private var tool = Tool.brush
 
-    let url: URL // currently open file
+    let file: CanvasFile
     @Environment(FileOps.self) private var ops
     @Environment(CanvasCache.self) private var cache
     @Environment(\.dismiss) private var dismiss
@@ -180,7 +180,7 @@ struct CanvasView: View {
                 .padding(16)
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -213,8 +213,8 @@ struct CanvasView: View {
         .gesture(FingerRotateGesture { delta, at in
             navigate { $0.rotate(by: delta, about: fromCenter(at)) }
         })
-        .task(id: url) { await load() }
-        .onDisappear { cache.keep(transform, for: url) }
+        .task { await load() }
+        .onDisappear { cache.keep(transform, for: file.url) }
         // anything that moves on from the transform applies it, as Krita's tool switch does
         .onChange(of: tool) { if let document { applyTransform(document) } }
         .onChange(of: document?.selection) { if let document { applyTransform(document) } }
@@ -229,12 +229,6 @@ struct CanvasView: View {
                 app.endBackgroundTask(task)
             }
         }
-    }
-
-    private var title: String {
-        let name = url.deletingPathExtension().lastPathComponent
-        guard let model = document?.readOnly else { return document?.hasUnsavedChanges == true ? "• " + name : name }
-        return "\(name) · \(model) · view only"
     }
 
     @ToolbarContentBuilder
@@ -279,8 +273,15 @@ struct CanvasView: View {
                             .presentationCompactAdaptation(.popover)
                     }
             }
-        } else {
-            ToolbarItem(placement: .automatic) { fitButton }
+        } else if let model = document.readOnly {
+            ToolbarItemGroup(placement: .automatic) {
+                Text("\(model) · view only")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .padding(.leading, 8)
+                fitButton
+            }
         }
     }
 
@@ -412,6 +413,7 @@ struct CanvasView: View {
             showingBrushes = false
             if document.hasUnsavedChanges {
                 do {
+                    let url = file.url
                     try await ops.run("Saving…") { try await document.save(to: url) }
                     cache.saved(url)
                 } catch {
@@ -479,7 +481,7 @@ struct CanvasView: View {
     }
 
     private func load() async {
-        let url = url
+        let url = file.url
         if let entry = cache.entry(for: url) {
             document = entry.document
             transform = entry.transform
