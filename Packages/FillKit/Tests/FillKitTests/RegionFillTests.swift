@@ -46,3 +46,13 @@ private func ring(x: Int, y: Int) -> Bool {
     #expect(mask[2, 2] == 255)
     #expect((1..<255).contains(mask[15, 2]))
 }
+
+@Test func dilationIsRoundAndErosionUndoesIt() {
+    var dot = Mask(width: 20, height: 20)
+    dot[10, 10] = 255
+    let grown = dot.dilated(by: 4)
+    #expect(grown[14, 10] == 255)
+    #expect(grown[10, 6] == 255)
+    #expect(grown[14, 14] == 0)
+    #expect(grown.eroded(by: 4) == dot)
+}
