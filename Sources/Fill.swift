@@ -128,11 +128,7 @@ extension Document {
 
     /// `layers` drawn together at canvas size
     private func composite(_ layers: [Layer]) -> RGBAImage? {
-        let renderer = ImageRenderer(content: LayerStackView(layers: layers, stack: stack)
-            .compositingGroup()
-            .frame(width: stack.size.width, height: stack.size.height))
-        renderer.scale = 1
-        return renderer.cgImage.flatMap { RGBAImage($0, size: stack.size) }
+        stack.render(layers).flatMap { RGBAImage($0, size: stack.size) }
     }
 
     /// the visible layers carrying one of `labels`; a labeled group comes whole, and other groups keep only their labeled layers
