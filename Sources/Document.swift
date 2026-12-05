@@ -15,13 +15,16 @@ final class Document {
         didSet { stack.seek(to: time) }
     }
     private(set) var history = History()
+    /// colorspace id of a file KraKit can't save, like `CMYKA`; nothing can be edited then
+    let readOnly: String?
 
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
     private var session: (name: String, before: LayerTreeEdit.Snapshot)?
 
-    init(stack: LayerStack, selection: Layer.ID?) {
+    init(stack: LayerStack, selection: Layer.ID?, readOnly: String? = nil) {
         self.stack = stack
         self.selection = selection
+        self.readOnly = readOnly
         self.time = stack.animation?.currentTime ?? 0
     }
 
