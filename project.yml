@@ -16,6 +16,7 @@ targets:
     platform: iOS
     sources:
       - Sources
+      - Resources/Assets.xcassets
       - path: Resources/Brushes   # Krita brush packs, copied as-is into Brushes/
         type: folder
     dependencies:
@@ -25,6 +26,7 @@ targets:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad
         SWIFT_VERSION: "6.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Sources/Info.plist        
       properties:
