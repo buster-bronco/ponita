@@ -1,4 +1,5 @@
 import AEXML
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -27,20 +28,70 @@ public struct KraSave: Sendable {
     }
 }
 
+/// settings for a new image
+public struct KraBlank: Sendable {
+    public var width: Int
+    public var height: Int
+    public var format: PixelFormat
+    /// pixels per inch
+    public var resolution: Int
+    /// Background layer colour; nil for a transparent canvas
+    public var background: CGColor?
+
+    public init(width: Int, height: Int, format: PixelFormat, resolution: Int, background: CGColor?) {
+        self.width = width
+        self.height = height
+        self.format = format
+        self.resolution = resolution
+        self.background = background
+    }
+}
+
 extension KraArchive {
     public enum WriteError: Error, Equatable {
         /// a colour model `PixelFormat` doesn't cover, like CMYK
         case unsupportedColorSpace(String)
+        /// a new image with no pixels
+        case emptyImage
     }
 
     /// writes `save` to `url`, keeping everything else from the file at `source`
     public static func save(_ save: KraSave, to url: URL, from source: URL) throws {
-        try KraWriter(source: KraArchive(url: source), save: save).write(to: url, name: nil)
+        try KraWriter(origin: .file(KraArchive(url: source)), save: save).write(to: url)
     }
 
-    /// new file with image `name`
-    public static func create(_ save: KraSave, named name: String, at url: URL) throws {
-        try KraWriter(source: nil, save: save).write(to: url, name: name)
+    /// new file with image `name`: an empty paint layer over an optional Background
+    public static func create(_ blank: KraBlank, named name: String, at url: URL) throws {
+        guard blank.width > 0, blank.height > 0 else { throw WriteError.emptyImage }
+        var top = Layer(kind: .paint, name: [Layer]().nextName(for: .paint), filename: [Layer]().nextFilename)
+        top.selected = true
+        var layers = [top]
+        var defaultPixels: [String: Data] = [:]
+        if let color = blank.background {
+            let background = Layer(kind: .paint, name: "Background", filename: layers.nextFilename)
+            layers.append(background)
+            let format = blank.format, space = format.defaultSpace
+            let components = (color.converted(to: space, intent: .defaultIntent, options: nil)?.components ?? [])
+                .map { Float($0) }
+            let info: CGBitmapInfo = [.floatComponents, .byteOrder32Little,
+                                      CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)]
+            // one pixel through the tile encoder's conversion
+            guard components.count == format.channels,
+                  let provider = CGDataProvider(data: components.withUnsafeBufferPointer { Data(buffer: $0) } as CFData),
+                  let pixel = CGImage(width: 1, height: 1, bitsPerComponent: 32, bitsPerPixel: 32 * components.count,
+                                      bytesPerRow: 4 * components.count, space: space, bitmapInfo: info,
+                                      provider: provider, decode: nil, shouldInterpolate: false,
+                                      intent: .defaultIntent),
+                  let cgFormat = format.imageFormat(in: space),
+                  var buffer = try? vImage_Buffer(cgImage: pixel, format: cgFormat)
+            else { throw PixelError.malformed("couldn't encode the background colour") }
+            defer { buffer.free() }
+            format.swapRedBlue(&buffer)
+            defaultPixels[background.filename] = Data(bytes: buffer.data, count: format.pixelSize)
+        }
+        let save = KraSave(width: blank.width, height: blank.height, layers: layers, animation: nil,
+                           pixels: [:], merged: nil)
+        try KraWriter(origin: .blank(blank, name: name), save: save, defaultPixels: defaultPixels).write(to: url)
     }
 
     /// file entries in archive order
@@ -57,17 +108,27 @@ private struct Output {
 }
 
 private struct KraWriter {
-    let source: KraArchive?
-    let save: KraSave
+    enum Origin {
+        case file(KraArchive)
+        /// new image named `name`
+        case blank(KraBlank, name: String)
+    }
 
-    /// Krita's 8-bit RGBA colorspace id, for new files
+    let origin: Origin
+    let save: KraSave
+    /// stored pixel filling an entry outside its tiles, by entry name
+    var defaultPixels: [String: Data] = [:]
+
+    var source: KraArchive? {
+        if case .file(let archive) = origin { archive } else { nil }
+    }
+
+    /// Krita's 8-bit RGBA colorspace id
     static let rgba = "RGBA"
     static let allChannels = "1111"
     /// preview.png's longest side
     static let previewSize = 256
     static let kritaVersion = "5.2.3"
-    static let srgbProfile = "sRGB IEC61966-2.1"
-    static let resolution = 300
 
     static let kritaNamespace = "http://www.calligra.org/DTD/krita"
     static let keyframesNamespace = "http://www.calligra.org/DTD/krita-keyframes"
@@ -77,20 +138,23 @@ private struct KraWriter {
     static let keyframesDoctype = "keyframes PUBLIC '-//KDE//DTD krita-keyframes 1.0//EN' 'http://www.calligra.org/DTD/krita-keyframes-1.0.dtd'"
     static let documentInfoDoctype = "document-info PUBLIC '-//KDE//DTD document-info 1.1//EN' 'http://www.calligra.org/DTD/document-info-1.1.dtd'"
 
-    func write(to url: URL, name newName: String?) throws {
+    func write(to url: URL) throws {
         let sourceDoc = try source?.document()
         let sourcePaths = Set(source?.paths ?? [])
         let sourceLayers = Dictionary(uniqueKeysWithValues: (sourceDoc?.layers.flattened ?? []).map { ($0.id, $0) })
 
-        let maindoc = try source.map { try AEXMLDocument(xml: $0.data(at: "maindoc.xml")) }
-            ?? Self.blankMaindoc(name: newName ?? "image")
+        let maindoc: AEXMLDocument
+        switch origin {
+        case .file(let archive): maindoc = try AEXMLDocument(xml: archive.data(at: "maindoc.xml"))
+        case .blank(let blank, let name): maindoc = Self.blankMaindoc(blank, name: name)
+        }
         let image = maindoc.root["IMAGE"]
-        let name = image.attributes["name"] ?? newName ?? "image"
+        let name = image.attributes["name"] ?? "image"
         let dir = "\(name)/layers/"
         image.attributes["width"] = String(save.width)
         image.attributes["height"] = String(save.height)
         let colorspace = image.attributes["colorspacename"] ?? Self.rgba
-        guard PixelFormat(colorSpace: colorspace) != nil else {
+        guard let imageFormat = PixelFormat(colorSpace: colorspace) else {
             throw KraArchive.WriteError.unsupportedColorSpace(colorspace)
         }
 
@@ -135,7 +199,7 @@ private struct KraWriter {
 
         // profile for layers without one
         let fallbackICC = (try? source?.data(at: "\(name)/annotations/icc"))
-            ?? CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData() as Data?
+            ?? (source == nil ? imageFormat.defaultSpace : CGColorSpace(name: CGColorSpace.sRGB))?.copyICCData() as Data?
         let fallbackSpace = fallbackICC.flatMap { CGColorSpace(iccData: $0 as CFData) }
 
         for layer in layers.flattened {
@@ -179,7 +243,8 @@ private struct KraWriter {
                         }
                         guard let tiles else { throw KraArchive.PixelError.malformed("couldn't encode \(entry)") }
                         outputs[path] = Output(data: tiles, compressed: false)
-                        outputs[path + ".defaultpixel"] = Output(data: Data(count: format.pixelSize), compressed: true)
+                        outputs[path + ".defaultpixel"] = Output(data: defaultPixels[entry] ?? Data(count: format.pixelSize),
+                                                                 compressed: true)
                     }
                 }
 
@@ -423,13 +488,14 @@ private struct KraWriter {
         Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE \(doctype)>\n\(root.xml)\n".utf8)
     }
 
-    private static func blankMaindoc(name: String) -> AEXMLDocument {
+    private static func blankMaindoc(_ blank: KraBlank, name: String) -> AEXMLDocument {
         let root = AEXMLElement(name: "DOC", attributes: [
             "xmlns": kritaNamespace, "syntaxVersion": "2.0",
             "editor": "Krita", "kritaVersion": kritaVersion])
         let image = root.addChild(name: "IMAGE", attributes: [
-            "name": name, "mime": "application/x-kra", "description": "", "colorspacename": rgba,
-            "profile": srgbProfile, "x-res": String(resolution), "y-res": String(resolution)])
+            "name": name, "mime": "application/x-kra", "description": "", "colorspacename": blank.format.id,
+            "profile": blank.format.defaultProfileName,
+            "x-res": String(blank.resolution), "y-res": String(blank.resolution)])
         image.addChild(name: "layers")
         return AEXMLDocument(root: root)
     }

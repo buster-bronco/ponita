@@ -69,6 +69,11 @@ public struct PixelFormat: Sendable, Equatable {
         space.model == (model == .rgb ? .rgb : .monochrome)
     }
 
+    /// file name of Krita's default profile for this colorspace
+    var defaultProfileName: String {
+        (model == .rgb ? "sRGB-elle-V2-" : "Gray-D50-elle-V2-") + (bitsPerComponent > 8 ? "g10" : "srgbtrc") + ".icc"
+    }
+
     /// colour space for a layer without a usable profile, like Krita's defaults
     var defaultSpace: CGColorSpace {
         let linear = bitsPerComponent > 8

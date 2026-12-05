@@ -117,6 +117,83 @@ func rewrittenLayersKeepTheirPixelsAndDepth(_ depth: String) throws {
 }
 
 @Test func otherColorModelsAreUnwritable() throws {
-    let doc = KraDocument(name: "image", width: 1, height: 1, colorSpace: "CMYKA", layers: [], animation: nil)
+    let doc = KraDocument(name: "image", width: 1, height: 1, colorSpace: "CMYKA", resolution: 300, layers: [],
+                          animation: nil)
     #expect(doc.unwritableColorSpace == "CMYKA")
+}
+
+private func blank(_ format: PixelFormat, background: CGColor?) -> KraBlank {
+    KraBlank(width: 70, height: 50, format: format, resolution: 144, background: background)
+}
+
+@Test(arguments: depths)
+func blankFilesReopenInEveryFormat(_ depth: String) throws {
+    let id = try KraArchive(url: fixture("depth-" + depth)).document().colorSpace
+    let format = try #require(PixelFormat(colorSpace: id))
+    let settings = blank(format, background: CGColor(gray: 1, alpha: 1))
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.create(settings, named: "blank", at: url)
+
+    let kra = try KraArchive(url: url)
+    let doc = try kra.document()
+    #expect(doc.colorSpace == id)
+    #expect(doc.width == settings.width && doc.height == settings.height)
+    #expect(doc.resolution == settings.resolution)
+    let top = try #require(doc.layers.first), background = try #require(doc.layers.last)
+    #expect(doc.layers.count == 2 && doc.layers.selectedID == top.id)
+    #expect(try #require(bytes(try kra.image(of: top, in: doc))).allSatisfy { $0 == 0 })
+
+    // every background pixel matches white drawn in the same format
+    let filled = try kra.image(of: background, in: doc)
+    let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for corner in [CGPoint.zero, CGPoint(x: doc.width - 1, y: doc.height - 1)] {
+        context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+        context.draw(filled, in: CGRect(x: -corner.x, y: -corner.y, width: CGFloat(doc.width), height: CGFloat(doc.height)))
+        let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        #expect((0..<4).allSatisfy { pixel[$0] == .max })
+    }
+}
+
+@Test func blankWithoutBackgroundHasOneClearLayer() throws {
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.create(blank(try #require(PixelFormat(colorSpace: "RGBA")), background: nil), named: "blank", at: url)
+
+    let kra = try KraArchive(url: url)
+    let doc = try kra.document()
+    let layer = try #require(doc.layers.first)
+    #expect(doc.layers.count == 1)
+    #expect(try #require(bytes(try kra.image(of: layer, in: doc))).allSatisfy { $0 == 0 })
+}
+
+@Test func blankFileSavesLikeAnyOther() throws {
+    let painted = try KraArchive(url: fixture("depth-rgba-u8"))
+    let paintedDoc = try painted.document()
+    let stroke = try painted.image(of: try #require(paintedDoc.layers.first), in: paintedDoc)
+    let format = try #require(PixelFormat(colorSpace: paintedDoc.colorSpace))
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.create(KraBlank(width: paintedDoc.width, height: paintedDoc.height, format: format,
+                                   resolution: paintedDoc.resolution, background: CGColor(gray: 1, alpha: 1)),
+                          named: "blank", at: url)
+    let before = try images(in: url)
+    let doc = try KraArchive(url: url).document()
+    let top = try #require(doc.layers.first)
+
+    let saved = try save(doc, pixels: [top.filename: stroke], from: url)
+    defer { try? FileManager.default.removeItem(at: saved) }
+    let after = try images(in: saved)
+    #expect(after[top.name] == bytes(stroke))
+    #expect(after["Background"] == before["Background"])
+}
+
+@Test func blankNeedsPixels() throws {
+    let format = try #require(PixelFormat(colorSpace: "RGBA"))
+    #expect(throws: KraArchive.WriteError.emptyImage) {
+        try KraArchive.create(KraBlank(width: 0, height: 10, format: format, resolution: 300, background: nil),
+                              named: "blank", at: temporaryURL())
+    }
 }
