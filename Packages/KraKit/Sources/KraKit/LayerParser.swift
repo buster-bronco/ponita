@@ -9,6 +9,8 @@ public struct KraDocument: Sendable {
     public let height: Int
     /// Krita colorspace id of the image, like `RGBA` or `GRAYAU16`
     public let colorSpace: String
+    /// pixels per inch
+    public let resolution: Int
     /// Top of stack first.
     public let layers: [Layer]
     /// nil for a file with no animation settings saved.
@@ -27,6 +29,7 @@ extension KraArchive {
             width: image.attributes["width"].flatMap(Int.init) ?? 0,
             height: image.attributes["height"].flatMap(Int.init) ?? 0,
             colorSpace: image.attributes["colorspacename"] ?? "RGBA",
+            resolution: image.attributes["x-res"].flatMap(Double.init).map { Int($0.rounded()) } ?? 300,
             layers: parseLayers(image["layers"], in: name),
             animation: index.flatMap { Animation($0.root) } ?? Animation(image["animation"]))
     }
