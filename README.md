@@ -23,6 +23,13 @@ On a physical iPad, put `TEAM := <team id>` in `local.mk`, then `make ipad`.
 
 To preload files, drop `.kra`s in `examples/kra/` and run `make seed` (or `make ipad-seed`).
 
+## Credits
+
+- [liblzf](http://software.schmorp.de/pkg/liblzf.html) by Marc Lehmann (BSD-2), vendored in `Packages/KraKit/Sources/CLZF`
+- [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) by Thomas Zoechling (MIT)
+- [AEXML](https://github.com/tadija/AEXML) by Marko Tadić (MIT)
+- Krita 4 default brushes by David Revoy, Ramon Miranda and the [Krita](https://krita.org) contributors
+
 ## License
 
 [MIT](LICENSE)
