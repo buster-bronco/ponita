@@ -1,9 +1,9 @@
 import Foundation
 
-public struct Layer : Identifiable, Equatable {
+public struct Layer : Identifiable, Equatable, Sendable {
     public static let maxOpacity: UInt8 = .max
 
-    public enum Kind : String {
+    public enum Kind : String, Sendable {
         case paint = "paintlayer"
         case group = "grouplayer"
         case generator = "generatorlayer"
@@ -14,7 +14,7 @@ public struct Layer : Identifiable, Equatable {
     }
 
     /// Krita's layer colour label; the raw value is maindoc.xml's `colorlabel` index.
-    public enum ColorLabel : Int, CaseIterable, Identifiable {
+    public enum ColorLabel : Int, CaseIterable, Identifiable, Sendable {
         case none, blue, green, yellow, orange, brown, red, purple, grey
 
         public var id: Int { rawValue }

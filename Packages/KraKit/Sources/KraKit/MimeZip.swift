@@ -33,4 +33,29 @@ struct MimeZip {
     var paths: [String] {
         archive.filter { $0.type == .file }.map(\.path)
     }
+
+    /// copies `path` keeping its compression
+    func copy(_ path: String, to writer: MimeZipWriter) throws {
+        guard let entry = archive[path] else {
+            throw KraArchive.OpenError.missingEntry(path)
+        }
+        try writer.add(path, try data(at: path), compressed: entry.isCompressed)
+    }
+}
+
+/// zip writer with a leading stored `mimetype`
+struct MimeZipWriter {
+    private let archive: Archive
+
+    init(url: URL, mimeType: String) throws {
+        archive = try Archive(url: url, accessMode: .create)
+        try add("mimetype", Data(mimeType.utf8), compressed: false)
+    }
+
+    func add(_ path: String, _ data: Data, compressed: Bool) throws {
+        try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count),
+                             compressionMethod: compressed ? .deflate : .none) { position, size in
+            data.subdata(in: Int(position) ..< Int(position) + size)
+        }
+    }
 }

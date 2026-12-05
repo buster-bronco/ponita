@@ -15,9 +15,11 @@ let package = Package(
         .package(url: "https://github.com/tadija/AEXML", from: "4.7.4"),
     ],
     targets: [
+        // liblzf 3.6, vendored as released
+        .target(name: "CLZF", cSettings: [.unsafeFlags(["-Wno-shorten-64-to-32", "-Wno-expansion-to-defined"])]),
         .target(
             name: "KraKit",
-            dependencies: ["ZIPFoundation", "AEXML"],
+            dependencies: ["CLZF", "ZIPFoundation", "AEXML"],
             swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
         .testTarget(

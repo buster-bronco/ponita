@@ -9,17 +9,6 @@ private let calas = URL(filePath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent()
     .appending(path: "examples/kra/calas.kra")
 
-@Test func lzfRoundTripsLiteralsAndBackReferences() {
-    // "abcabcabcX": literal "abc", back-ref length 6 at distance 3, literal "X"
-    let input: [UInt8] = [2, 97, 98, 99, (4 << 5) | 0, 2, 0, 88]
-    var output = [UInt8](repeating: 0, count: 10)
-    let written = input.withUnsafeBufferPointer { i in
-        output.withUnsafeMutableBufferPointer { lzfDecompress(i, into: $0) }
-    }
-    #expect(written == 10)
-    #expect(String(decoding: output, as: UTF8.self) == "abcabcabcX")
-}
-
 /// Stacks the decoded layers and checks the result against Krita's own flattened image.
 @Test func decodedLayersMatchMergedImage() throws {
     let kra = try KraArchive(url: calas)

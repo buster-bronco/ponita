@@ -1,4 +1,5 @@
 import Accelerate
+import CLZF
 import CoreGraphics
 import Foundation
 
@@ -60,8 +61,42 @@ extension KraArchive {
     }
 }
 
-/// a text header, then per tile `x,y,LZF,<size>\n` and `size` bytes whose first byte says
-/// whether the rest is LZF-compressed planar data (1) or raw interleaved pixels (0).
+/// Krita's tiled layer entry: a text header, then per tile `x,y,LZF,<size>\n` and a flagged payload
+enum TileFormat {
+    static let version = 2
+    static let side = 64
+    static let pixelSize = 4
+
+    /// a tile payload's first byte
+    enum Flag: UInt8 {
+        /// interleaved pixels
+        case raw = 0
+        /// LZF-compressed planes, one per channel
+        case lzf = 1
+    }
+
+    static func header(tiles: Int, pixelSize: Int = pixelSize) -> Data {
+        Data("VERSION \(version)\nTILEWIDTH \(side)\nTILEHEIGHT \(side)\nPIXELSIZE \(pixelSize)\nDATA \(tiles)\n".utf8)
+    }
+
+    /// four 8-bit planes to interleaved pixels, keeping channel order
+    static func interleave(_ planar: [UInt8], into pixels: inout [UInt8], width: Int, height: Int) {
+        let count = width * height
+        planar.withUnsafeBufferPointer { src in
+            pixels.withUnsafeMutableBufferPointer { dst in
+                func plane(_ c: Int) -> vImage_Buffer {
+                    vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress! + c * count),
+                                  height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width)
+                }
+                var p0 = plane(0), p1 = plane(1), p2 = plane(2), p3 = plane(3)
+                var out = vImage_Buffer(data: dst.baseAddress!, height: vImagePixelCount(height),
+                                        width: vImagePixelCount(width), rowBytes: width * 4)
+                vImageConvert_Planar8toARGB8888(&p0, &p1, &p2, &p3, &out, vImage_Flags(kvImageNoFlags))
+            }
+        }
+    }
+}
+
 struct TiledData {
     let tileWidth: Int
     let tileHeight: Int
@@ -82,11 +117,11 @@ struct TiledData {
             guard parts.count == 2, let value = Int(parts[1]) else { continue }
             header[String(parts[0])] = value
         }
-        guard header["VERSION"] == 2,
+        guard header["VERSION"] == TileFormat.version,
               let tileWidth = header["TILEWIDTH"], let tileHeight = header["TILEHEIGHT"],
               let pixelSize = header["PIXELSIZE"], let count = header["DATA"]
         else { throw KraArchive.PixelError.malformed("header \(header)") }
-        guard pixelSize == 4 else { throw KraArchive.PixelError.unsupportedPixelSize(pixelSize) }
+        guard pixelSize == TileFormat.pixelSize else { throw KraArchive.PixelError.unsupportedPixelSize(pixelSize) }
         self.tileWidth = tileWidth
         self.tileHeight = tileHeight
         self.pixelSize = pixelSize
@@ -94,7 +129,7 @@ struct TiledData {
         self.bodyStart = cursor
     }
 
-    /// Calls `body` with each tile's top-left (layer coordinates) and its interleaved pixels.
+    /// calls `body` with each tile's top-left in layer coordinates and its interleaved pixels
     func forEachTile(_ body: (Int, Int, UnsafeBufferPointer<UInt8>) throws -> Void) throws {
         let tileBytes = tileWidth * tileHeight * pixelSize
         var planar = [UInt8](repeating: 0, count: tileBytes)
@@ -111,20 +146,21 @@ struct TiledData {
                   size >= 1, cursor + size <= data.count
             else { throw KraArchive.PixelError.malformed("tile header \(line)") }
 
+            let flag = data[cursor]
             let payload = cursor + 1 ..< cursor + size
             cursor += size
 
-            if data[payload.lowerBound - 1] == 1 {
-                try data.withUnsafeBufferPointer { input in
-                    try planar.withUnsafeMutableBufferPointer { output in
-                        let written = lzfDecompress(UnsafeBufferPointer(rebasing: input[payload]), into: output)
-                        guard written == tileBytes else {
-                            throw KraArchive.PixelError.malformed("tile \(x),\(y) decompressed to \(written) bytes")
-                        }
+            if flag == TileFormat.Flag.lzf.rawValue {
+                let written = payload.isEmpty ? 0 : data.withUnsafeBytes { input in
+                    planar.withUnsafeMutableBytes { output in
+                        lzf_decompress(input.baseAddress! + payload.lowerBound, UInt32(payload.count),
+                                       output.baseAddress, UInt32(output.count))
                     }
                 }
-                // Compressed tiles store each channel as its own plane.
-                interleave(planar, into: &pixels)
+                guard written == tileBytes else {
+                    throw KraArchive.PixelError.malformed("tile \(x),\(y) decompressed to \(written) bytes")
+                }
+                TileFormat.interleave(planar, into: &pixels, width: tileWidth, height: tileHeight)
             } else {
                 guard payload.count == tileBytes else {
                     throw KraArchive.PixelError.malformed("raw tile \(x),\(y) is \(payload.count) bytes")
@@ -136,25 +172,6 @@ struct TiledData {
         }
     }
 
-    /// Four 8-bit planes → interleaved pixels, keeping channel order.
-    private func interleave(_ planar: [UInt8], into pixels: inout [UInt8]) {
-        let count = tileWidth * tileHeight
-        planar.withUnsafeBufferPointer { src in
-            pixels.withUnsafeMutableBufferPointer { dst in
-                func plane(_ c: Int) -> vImage_Buffer {
-                    vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress! + c * count),
-                                  height: vImagePixelCount(tileHeight), width: vImagePixelCount(tileWidth),
-                                  rowBytes: tileWidth)
-                }
-                var p0 = plane(0), p1 = plane(1), p2 = plane(2), p3 = plane(3)
-                var out = vImage_Buffer(data: dst.baseAddress!,
-                                        height: vImagePixelCount(tileHeight), width: vImagePixelCount(tileWidth),
-                                        rowBytes: tileWidth * 4)
-                vImageConvert_Planar8toARGB8888(&p0, &p1, &p2, &p3, &out, vImage_Flags(kvImageNoFlags))
-            }
-        }
-    }
-
     private static func line(in data: [UInt8], from cursor: inout Int) -> String? {
         guard let end = data[cursor...].firstIndex(of: UInt8(ascii: "\n")) else { return nil }
         defer { cursor = end + 1 }
@@ -162,47 +179,49 @@ struct TiledData {
     }
 }
 
-/// liblzf decompression. Returns bytes written, or -1 if the input is corrupt
-/// or doesn't fit the output.
-func lzfDecompress(_ input: UnsafeBufferPointer<UInt8>, into output: UnsafeMutableBufferPointer<UInt8>) -> Int {
-    var ip = 0, op = 0
-    while ip < input.count {
-        var ctrl = Int(input[ip]); ip += 1
-        if ctrl < 32 {
-            // literal run of ctrl + 1 bytes
-            ctrl += 1
-            guard ip + ctrl <= input.count, op + ctrl <= output.count else { return -1 }
-            UnsafeMutableRawPointer(output.baseAddress! + op)
-                .copyMemory(from: input.baseAddress! + ip, byteCount: ctrl)
-            ip += ctrl; op += ctrl
-        } else {
-            // back reference
-            var length = ctrl >> 5
-            var ref = op - ((ctrl & 0x1f) << 8) - 1
-            if length == 7 {
-                guard ip < input.count else { return -1 }
-                length += Int(input[ip]); ip += 1
-            }
-            guard ip < input.count else { return -1 }
-            ref -= Int(input[ip]); ip += 1
-            length += 2
-            guard ref >= 0, op + length <= output.count else { return -1 }
-            // The source may overlap what we're writing (a repeating pattern),
-            // so copy at most one period at a time.
-            let base = output.baseAddress!
-            let distance = op - ref
-            if distance == 1 {
-                (base + op).update(repeating: base[ref], count: length)
-            } else {
-                var done = 0
-                while done < length {
-                    let chunk = min(distance, length - done)
-                    (base + op + done).update(from: base + ref + done, count: chunk)
-                    done += chunk
+/// tiled layer entry in `space`, unpremultiplied, transparent tiles skipped
+func tiledData(of image: CGImage, in space: CGColorSpace) -> Data? {
+    let bgra = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.first.rawValue)
+    guard var format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: bgra),
+          let source = try? vImage.PixelBuffer<vImage.Interleaved8x4>(cgImage: image, cgImageFormat: &format)
+    else { return nil }
+
+    let side = TileFormat.side, count = side * side, tileBytes = count * TileFormat.pixelSize
+    var planar = [UInt8](repeating: 0, count: tileBytes)
+    var tile = [UInt8](repeating: 0, count: tileBytes)
+    var packed = [UInt8](repeating: 0, count: tileBytes - 1)
+    var body = Data()
+    var tiles = 0
+    source.withUnsafeVImageBuffer { src in
+        for top in stride(from: 0, to: image.height, by: side) {
+            for left in stride(from: 0, to: image.width, by: side) {
+                let cols = vImagePixelCount(min(side, image.width - left))
+                let rows = vImagePixelCount(min(side, image.height - top))
+                var region = vImage_Buffer(data: src.data + top * src.rowBytes + left * 4,
+                                           height: rows, width: cols, rowBytes: src.rowBytes)
+                planar.withUnsafeMutableBytes { out in
+                    out.initializeMemory(as: UInt8.self, repeating: 0)
+                    func plane(_ c: Int) -> vImage_Buffer {
+                        vImage_Buffer(data: out.baseAddress! + c * count, height: rows, width: cols, rowBytes: side)
+                    }
+                    var p0 = plane(0), p1 = plane(1), p2 = plane(2), p3 = plane(3)
+                    vImageConvert_ARGB8888toPlanar8(&region, &p0, &p1, &p2, &p3, vImage_Flags(kvImageNoFlags))
                 }
+                // BGRA: alpha plane last
+                if planar[3 * count ..< 4 * count].allSatisfy({ $0 == 0 }) { continue }
+
+                let written = Int(lzf_compress(planar, UInt32(tileBytes), &packed, UInt32(packed.count)))
+                let flag: TileFormat.Flag = written > 0 ? .lzf : .raw
+                if flag == .raw { TileFormat.interleave(planar, into: &tile, width: side, height: side) }
+                let payload = flag == .lzf ? packed[..<written] : tile[...]
+                body.append(contentsOf: Array("\(left),\(top),LZF,\(payload.count + 1)\n".utf8))
+                body.append(flag.rawValue)
+                body.append(contentsOf: payload)
+                tiles += 1
             }
-            op += length
         }
     }
-    return op
+    var data = TileFormat.header(tiles: tiles)
+    data.append(body)
+    return data
 }

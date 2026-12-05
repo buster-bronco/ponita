@@ -5,7 +5,7 @@ import Foundation
 extension Layer {
     /// A generator (fill) layer's settings: maindoc's `generatorname`/`generatorversion`
     /// and the params in `<filename>.filterconfig`. Krita regenerates the pixels from these.
-    public struct Generator : Equatable {
+    public struct Generator : Equatable, Sendable {
         /// Krita drops a layer whose generator name it doesn't know, so keep unknown names as-is.
         public var name: String
         public var version: Int

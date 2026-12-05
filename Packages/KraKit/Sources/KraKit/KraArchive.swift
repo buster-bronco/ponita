@@ -11,7 +11,7 @@ public struct KraArchive {
 
     public static let mimeType = "application/x-krita"
 
-    private let zip: MimeZip // ZIPFoundation stays private from the app
+    let zip: MimeZip // ZIPFoundation stays internal
 
     public init(url: URL) throws {
         zip = try MimeZip(url: url, mimeType: Self.mimeType)

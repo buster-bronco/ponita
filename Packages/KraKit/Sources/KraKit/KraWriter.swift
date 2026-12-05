@@ -1,0 +1,445 @@
+import AEXML
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// a save's layer tree, timeline and changed pixels
+public struct KraSave: Sendable {
+    public var width: Int
+    public var height: Int
+    /// top of stack first
+    public var layers: [Layer]
+    public var animation: Animation?
+    /// changed document-sized pixels by `filename` or keyframe `frame`
+    public var pixels: [String: CGImage]
+    /// flattened image for mergedimage.png and preview.png
+    public var merged: CGImage?
+
+    public init(width: Int, height: Int, layers: [Layer], animation: Animation?,
+                pixels: [String: CGImage], merged: CGImage?) {
+        self.width = width
+        self.height = height
+        self.layers = layers
+        self.animation = animation
+        self.pixels = pixels
+        self.merged = merged
+    }
+}
+
+extension KraArchive {
+    public enum WriteError: Error, Equatable {
+        /// only 8-bit RGBA is written
+        case unsupportedColorSpace(String)
+    }
+
+    /// writes `save` to `url`, keeping everything else from the file at `source`
+    public static func save(_ save: KraSave, to url: URL, from source: URL) throws {
+        try KraWriter(source: KraArchive(url: source), save: save).write(to: url, name: nil)
+    }
+
+    /// new file with image `name`
+    public static func create(_ save: KraSave, named name: String, at url: URL) throws {
+        try KraWriter(source: nil, save: save).write(to: url, name: name)
+    }
+
+    /// file entries in archive order
+    var paths: [String] { zip.paths }
+
+    func copy(_ path: String, to writer: MimeZipWriter) throws {
+        try zip.copy(path, to: writer)
+    }
+}
+
+private struct Output {
+    var data: Data
+    var compressed: Bool
+}
+
+private struct KraWriter {
+    let source: KraArchive?
+    let save: KraSave
+
+    /// Krita's 8-bit RGBA colorspace id
+    static let rgba = "RGBA"
+    static let allChannels = "1111"
+    /// preview.png's longest side
+    static let previewSize = 256
+    static let kritaVersion = "5.2.3"
+    static let srgbProfile = "sRGB IEC61966-2.1"
+    static let resolution = 300
+
+    static let kritaNamespace = "http://www.calligra.org/DTD/krita"
+    static let keyframesNamespace = "http://www.calligra.org/DTD/krita-keyframes"
+    static let documentInfoNamespace = "http://www.calligra.org/DTD/document-info"
+    static let maindocDoctype = "DOC PUBLIC '-//KDE//DTD krita 2.0//EN' 'http://www.calligra.org/DTD/krita-2.0.dtd'"
+    static let animationDoctype = "animation-metadata PUBLIC '-//KDE//DTD krita 1.1//EN' 'http://www.calligra.org/DTD/krita-1.1.dtd'"
+    static let keyframesDoctype = "keyframes PUBLIC '-//KDE//DTD krita-keyframes 1.0//EN' 'http://www.calligra.org/DTD/krita-keyframes-1.0.dtd'"
+    static let documentInfoDoctype = "document-info PUBLIC '-//KDE//DTD document-info 1.1//EN' 'http://www.calligra.org/DTD/document-info-1.1.dtd'"
+
+    func write(to url: URL, name newName: String?) throws {
+        let sourceDoc = try source?.document()
+        let sourcePaths = Set(source?.paths ?? [])
+        let sourceLayers = Dictionary(uniqueKeysWithValues: (sourceDoc?.layers.flattened ?? []).map { ($0.id, $0) })
+
+        let maindoc = try source.map { try AEXMLDocument(xml: $0.data(at: "maindoc.xml")) }
+            ?? Self.blankMaindoc(name: newName ?? "image")
+        let image = maindoc.root["IMAGE"]
+        let name = image.attributes["name"] ?? newName ?? "image"
+        let dir = "\(name)/layers/"
+        image.attributes["width"] = String(save.width)
+        image.attributes["height"] = String(save.height)
+        let colorspace = image.attributes["colorspacename"] ?? Self.rgba
+        guard colorspace == Self.rgba else { throw KraArchive.WriteError.unsupportedColorSpace(colorspace) }
+
+        var outputs: [String: Output] = [:]
+        var droppedOwners: Set<String> = []
+        var droppedFiles: Set<String> = []
+
+        // rewritten entries sit at the origin
+        let layers = save.layers.map(normalizingOffsets)
+        let modelIDs = Set(layers.flattened.map(\.id))
+
+        let layerList = image.children.first { $0.name == "layers" } ?? image.addChild(name: "layers")
+        var original: [Layer.ID: AEXMLElement] = [:]
+        for el in layerList.allDescendants(where: { $0.name == "layer" }) {
+            guard let id = Self.uuid(of: el) else { continue }
+            original[id] = el
+            // removed layers drop their masks' files too
+            if sourceLayers[id] != nil, !modelIDs.contains(id) {
+                for named in [el] + el.allDescendants(where: { $0.attributes["filename"] != nil }) {
+                    if let file = named.attributes["filename"] { droppedOwners.insert(file) }
+                }
+            }
+        }
+
+        func sourceHas(_ path: String) -> Bool {
+            guard sourcePaths.contains(path), path.hasPrefix(dir) else { return sourcePaths.contains(path) }
+            let file = String(path.dropFirst(dir.count))
+            return !droppedFiles.contains(path) && !droppedOwners.contains { file == $0 || file.hasPrefix($0 + ".") }
+        }
+
+        for layer in layers.flattened where layer.kind == .paint {
+            let entries = [layer.filename] + (layer.keyframes?.map(\.frame) ?? [])
+            if let own = original[layer.id]?.attributes["colorspacename"], own != Self.rgba,
+               entries.contains(where: { save.pixels[$0] != nil }) {
+                throw KraArchive.WriteError.unsupportedColorSpace(own)
+            }
+        }
+
+        rebuild(layerList, with: layers, original: original, sourceIDs: Set(sourceLayers.keys))
+
+        // profile for layers without one
+        let fallbackICC = (try? source?.data(at: "\(name)/annotations/icc"))
+            ?? CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData() as Data?
+        let fallbackSpace = fallbackICC.flatMap { CGColorSpace(iccData: $0 as CFData) }
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+
+        for layer in layers.flattened {
+            let previous = sourceLayers[layer.id]
+            switch layer.kind {
+            case .paint:
+                let entries = [layer.filename] + (layer.keyframes?.map(\.frame) ?? [])
+                // orphaned frames
+                let frames = Set(entries)
+                for path in sourcePaths where path.hasPrefix(dir + layer.filename + ".f") {
+                    let base = Self.entryBase(String(path.dropFirst(dir.count)))
+                    let rest = base.dropFirst(layer.filename.count + 2)
+                    if Int(rest) != nil, !frames.contains(base) { droppedFiles.insert(path) }
+                }
+                if !layer.isAnimated, previous?.isAnimated == true {
+                    droppedFiles.insert(dir + layer.filename + ".keyframes.xml")
+                }
+
+                let iccPath = dir + layer.filename + ".icc"
+                var space = fallbackSpace
+                if sourceHas(iccPath), let data = try? source?.data(at: iccPath),
+                   let own = CGColorSpace(iccData: data as CFData) {
+                    space = own
+                } else if let fallbackICC {
+                    outputs[iccPath] = Output(data: fallbackICC, compressed: true)
+                }
+                for entry in Set(entries) {
+                    let path = dir + entry
+                    let tiles: Data?
+                    if let pixels = save.pixels[entry] {
+                        tiles = tiledData(of: pixels, in: space)
+                    } else if !sourceHas(path) {
+                        tiles = TileFormat.header(tiles: 0)
+                    } else {
+                        continue
+                    }
+                    guard let tiles else { throw KraArchive.PixelError.malformed("couldn't encode \(entry)") }
+                    outputs[path] = Output(data: tiles, compressed: false)
+                    outputs[path + ".defaultpixel"] = Output(data: Data([0, 0, 0, 0]), compressed: true)
+                }
+
+                if layer.isAnimated, let keyframes = layer.keyframes {
+                    let path = dir + (original[layer.id]?.attributes["keyframes"] ?? layer.filename + ".keyframes.xml")
+                    if previous?.keyframes != keyframes || !sourceHas(path) {
+                        outputs[path] = Output(data: keyframesXML(keyframes, base: sourceHas(path) ? path : nil),
+                                               compressed: true)
+                    }
+                }
+
+            case .generator:
+                guard let generator = layer.generator else { break }
+                let config = dir + layer.filename + ".filterconfig"
+                if previous?.generator?.params != generator.params || !sourceHas(config) {
+                    outputs[config] = Output(data: Self.filterConfig(generator), compressed: true)
+                }
+                let selection = dir + layer.filename + ".pixelselection"
+                if !sourceHas(selection) {
+                    // default fill layer mask
+                    outputs[selection] = Output(data: TileFormat.header(tiles: 0, pixelSize: 1), compressed: true)
+                    outputs[selection + ".defaultpixel"] = Output(data: Data([0xff]), compressed: true)
+                }
+
+            default:
+                break
+            }
+        }
+
+        if let animation = save.animation {
+            let animationElement = image.children.first { $0.name == "animation" } ?? image.addChild(name: "animation")
+            Self.set(animation, on: animationElement)
+            let indexPath = "\(name)/animation/index.xml"
+            let index = (try? source?.data(at: indexPath)).flatMap { try? AEXMLDocument(xml: $0) }
+                ?? AEXMLDocument(root: AEXMLElement(name: "animation-metadata",
+                                                    attributes: ["xmlns": Self.kritaNamespace]))
+            Self.set(animation, on: index.root)
+            outputs[indexPath] = Output(data: Self.xml(index.root, doctype: Self.animationDoctype), compressed: true)
+        }
+
+        if source == nil, let fallbackICC {
+            outputs["\(name)/annotations/icc"] = Output(data: fallbackICC, compressed: true)
+        }
+
+        // hidden temp file, swapped in when done
+        let temp = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).saving")
+        try? FileManager.default.removeItem(at: temp)
+        do {
+            let writer = try MimeZipWriter(url: temp, mimeType: KraArchive.mimeType)
+            try writer.add("maindoc.xml", Self.xml(maindoc.root, doctype: Self.maindocDoctype), compressed: true)
+            if let source, sourcePaths.contains("documentinfo.xml") {
+                try source.copy("documentinfo.xml", to: writer)
+            } else {
+                try writer.add("documentinfo.xml", Self.documentInfo(title: name), compressed: true)
+            }
+            let merged = save.merged.flatMap { Self.png($0) }
+            let preview = merged.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                .flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, [
+                    kCGImageSourceThumbnailMaxPixelSize: Self.previewSize,
+                    kCGImageSourceCreateThumbnailFromImageAlways: true] as CFDictionary) }
+                .flatMap { Self.png($0) }
+            if let preview { try writer.add("preview.png", preview, compressed: false) }
+
+            let written: Set<String> = ["mimetype", "maindoc.xml", "documentinfo.xml"]
+            for path in source?.paths ?? [] where !written.contains(path) && outputs[path] == nil && sourceHas(path) {
+                if path == "preview.png", preview != nil { continue }
+                if path == "mergedimage.png", merged != nil { continue }
+                try source?.copy(path, to: writer)
+            }
+            for path in outputs.keys.sorted() {
+                try writer.add(path, outputs[path]!.data, compressed: outputs[path]!.compressed)
+            }
+            if let merged { try writer.add("mergedimage.png", merged, compressed: false) }
+
+            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: url)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    // MARK: layer tree
+
+    private func normalizingOffsets(_ layer: Layer) -> Layer {
+        var layer = layer
+        if layer.kind == .paint {
+            if save.pixels[layer.filename] != nil {
+                layer.x = 0
+                layer.y = 0
+            }
+            layer.keyframes = layer.keyframes?.map { keyframe in
+                var keyframe = keyframe
+                if save.pixels[keyframe.frame] != nil {
+                    keyframe.x = 0
+                    keyframe.y = 0
+                }
+                return keyframe
+            }
+        }
+        layer.children = layer.children?.map(normalizingOffsets)
+        return layer
+    }
+
+    /// reorders `list` to `layers` reusing original elements; unparsed ones go last
+    private func rebuild(_ list: AEXMLElement, with layers: [Layer], original: [Layer.ID: AEXMLElement],
+                         sourceIDs: Set<Layer.ID>) {
+        let unread = list.children.filter { el in
+            guard el.name == "layer", let id = Self.uuid(of: el) else { return true }
+            return !sourceIDs.contains(id)
+        }
+        for child in list.children { child.removeFromParent() }
+        for layer in layers {
+            let el = original[layer.id] ?? AEXMLElement(name: "layer", attributes: Self.newAttributes(layer))
+            el.removeFromParent()
+            Self.apply(layer, to: el)
+            list.addChild(el)
+            if layer.kind == .group {
+                let children = el.children.first { $0.name == "layers" } ?? el.addChild(name: "layers")
+                rebuild(children, with: layer.children ?? [], original: original, sourceIDs: sourceIDs)
+            }
+        }
+        for el in unread { list.addChild(el) }
+    }
+
+    private static func uuid(of el: AEXMLElement) -> Layer.ID? {
+        el.attributes["uuid"].flatMap { UUID(uuidString: $0.trimmingCharacters(in: ["{", "}"])) }
+    }
+
+    /// Krita defaults for a new layer
+    private static func newAttributes(_ layer: Layer) -> [String: String] {
+        var attributes = ["collapsed": "0", "colorspacename": rgba, "channelflags": "",
+                          "intimeline": layer.kind == .paint ? "1" : "0"]
+        if layer.kind == .paint {
+            attributes["onionskin"] = "0"
+            attributes["channellockflags"] = allChannels
+        }
+        return attributes
+    }
+
+    /// sets the attributes `parseLayers` reads
+    private static func apply(_ layer: Layer, to el: AEXMLElement) {
+        var a = el.attributes
+        a["uuid"] = "{\(layer.id.uuidString.lowercased())}"
+        a["name"] = layer.name
+        a["nodetype"] = layer.kind.rawValue
+        a["filename"] = layer.filename
+        a["visible"] = layer.visible ? "1" : "0"
+        a["opacity"] = String(layer.opacity)
+        a["locked"] = layer.locked ? "1" : "0"
+        a["compositeop"] = layer.compositeOp
+        a["colorlabel"] = String(layer.colorLabel.rawValue)
+        a["x"] = String(layer.x)
+        a["y"] = String(layer.y)
+        a["selected"] = layer.selected ? "true" : nil
+        a["channelflags"] = alphaFlag(a["channelflags"], off: layer.inheritsAlpha, unset: "")
+        if layer.kind == .paint {
+            a["channellockflags"] = alphaFlag(a["channellockflags"], off: layer.alphaLocked, unset: allChannels)
+        }
+        if layer.kind == .group {
+            a["passthrough"] = layer.passThrough ? "1" : "0"
+        }
+        if let generator = layer.generator {
+            a["generatorname"] = generator.name
+            a["generatorversion"] = String(generator.version)
+        }
+        if layer.isAnimated {
+            a["keyframes"] = a["keyframes"] ?? layer.filename + ".keyframes.xml"
+        } else if layer.kind == .paint {
+            a["keyframes"] = nil
+        }
+        el.attributes = a
+    }
+
+    /// channel flags with alpha last
+    private static func alphaFlag(_ current: String?, off: Bool, unset: String) -> String {
+        let four = current.map { $0.count == 4 } ?? false
+        let isOff = four && current?.last == "0"
+        if isOff == off { return current ?? unset }
+        let rgb = String((four ? current! : allChannels).prefix(3))
+        return off ? rgb + "0" : (four ? rgb + "1" : unset)
+    }
+
+    // MARK: entries
+
+    /// entry name without sidecar suffixes
+    private static func entryBase(_ file: String) -> String {
+        for suffix in [".defaultpixel", ".icc", ".keyframes.xml", ".filterconfig", ".pixelselection"]
+        where file.hasSuffix(suffix) {
+            return entryBase(String(file.dropLast(suffix.count)))
+        }
+        return file
+    }
+
+    /// keyframes.xml with `keyframes` as its content channel
+    private func keyframesXML(_ keyframes: [Layer.Keyframe], base path: String?) -> Data {
+        let doc = path.flatMap { try? source?.data(at: $0) }.flatMap { try? AEXMLDocument(xml: $0) }
+            ?? AEXMLDocument(root: AEXMLElement(name: "keyframes",
+                                                attributes: ["xmlns": Self.keyframesNamespace]))
+        let channel = doc.root.children.first {
+            $0.name.lowercased() == "channel" && $0.attributes["name"] == "content"
+        } ?? doc.root.addChild(name: "channel", attributes: ["name": "content"])
+        for child in channel.children { child.removeFromParent() }
+        for keyframe in keyframes {
+            let el = channel.addChild(name: "keyframe", attributes: [
+                "time": String(keyframe.time), "color-label": String(keyframe.colorLabel.rawValue),
+                "frame": keyframe.frame])
+            el.addChild(name: "offset", attributes: ["type": "point", "x": String(keyframe.x), "y": String(keyframe.y)])
+        }
+        return Self.xml(doc.root, doctype: Self.keyframesDoctype)
+    }
+
+    private static func filterConfig(_ generator: Layer.Generator) -> Data {
+        var xml = "<!DOCTYPE params>\n<params version=\"\(generator.version)\">\n"
+        for (name, value) in generator.params.sorted(by: { $0.key < $1.key }) {
+            let cdata = value.replacingOccurrences(of: "]]>", with: "]]]]><![CDATA[>")
+            xml += " <param name=\"\(name)\" type=\"string\"><![CDATA[\(cdata)]]></param>\n"
+        }
+        xml += "</params>\n"
+        return Data(xml.utf8)
+    }
+
+    private static func set(_ animation: Animation, on el: AEXMLElement) {
+        func child(_ name: String) -> AEXMLElement {
+            el.children.first { $0.name == name } ?? el.addChild(name: name)
+        }
+        child("framerate").attributes = ["value": String(animation.framerate), "type": "value"]
+        child("range").attributes = ["from": String(animation.range.lowerBound),
+                                     "to": String(animation.range.upperBound), "type": "timerange"]
+        child("currentTime").attributes = ["value": String(animation.currentTime), "type": "value"]
+    }
+
+    private static func xml(_ root: AEXMLElement, doctype: String) -> Data {
+        Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE \(doctype)>\n\(root.xml)\n".utf8)
+    }
+
+    private static func blankMaindoc(name: String) -> AEXMLDocument {
+        let root = AEXMLElement(name: "DOC", attributes: [
+            "xmlns": kritaNamespace, "syntaxVersion": "2.0",
+            "editor": "Krita", "kritaVersion": kritaVersion])
+        let image = root.addChild(name: "IMAGE", attributes: [
+            "name": name, "mime": "application/x-kra", "description": "", "colorspacename": rgba,
+            "profile": srgbProfile, "x-res": String(resolution), "y-res": String(resolution)])
+        image.addChild(name: "layers")
+        return AEXMLDocument(root: root)
+    }
+
+    private static func documentInfo(title: String) -> Data {
+        let now = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
+                                              formatOptions: [.withFullDate, .withTime, .withColonSeparatorInTime,
+                                                              .withDashSeparatorInDate])
+        let root = AEXMLElement(name: "document-info", attributes: ["xmlns": documentInfoNamespace])
+        let about = root.addChild(name: "about")
+        about.addChild(name: "title", value: title)
+        about.addChild(name: "creation-date", value: now)
+        about.addChild(name: "date", value: now)
+        return xml(root, doctype: documentInfoDoctype)
+    }
+
+    // MARK: images
+
+    private static func png(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+}

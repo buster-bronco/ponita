@@ -35,7 +35,7 @@ public struct Animation: Equatable, Sendable {
 
 extension Layer {
     /// One keyframe on a layer's content channel.
-    public struct Keyframe: Equatable {
+    public struct Keyframe: Equatable, Sendable {
         public var time: Int
         /// Entry under `<image>/layers/` holding this keyframe's pixels. Cloned keyframes share one.
         public var frame: String
