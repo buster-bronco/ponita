@@ -29,7 +29,7 @@ public struct KraSave: Sendable {
 
 extension KraArchive {
     public enum WriteError: Error, Equatable {
-        /// only 8-bit RGBA is written
+        /// a colour model `PixelFormat` doesn't cover, like CMYK
         case unsupportedColorSpace(String)
     }
 
@@ -60,7 +60,7 @@ private struct KraWriter {
     let source: KraArchive?
     let save: KraSave
 
-    /// Krita's 8-bit RGBA colorspace id
+    /// Krita's 8-bit RGBA colorspace id, for new files
     static let rgba = "RGBA"
     static let allChannels = "1111"
     /// preview.png's longest side
@@ -90,14 +90,15 @@ private struct KraWriter {
         image.attributes["width"] = String(save.width)
         image.attributes["height"] = String(save.height)
         let colorspace = image.attributes["colorspacename"] ?? Self.rgba
-        guard colorspace == Self.rgba else { throw KraArchive.WriteError.unsupportedColorSpace(colorspace) }
+        guard PixelFormat(colorSpace: colorspace) != nil else {
+            throw KraArchive.WriteError.unsupportedColorSpace(colorspace)
+        }
 
         var outputs: [String: Output] = [:]
         var droppedOwners: Set<String> = []
         var droppedFiles: Set<String> = []
 
-        // rewritten entries sit at the origin
-        let layers = save.layers.map(normalizingOffsets)
+        let layers = save.layers.map { placed($0, source: sourceLayers) }
         let modelIDs = Set(layers.flattened.map(\.id))
 
         let layerList = image.children.first { $0.name == "layers" } ?? image.addChild(name: "layers")
@@ -119,21 +120,23 @@ private struct KraWriter {
             return !droppedFiles.contains(path) && !droppedOwners.contains { file == $0 || file.hasPrefix($0 + ".") }
         }
 
+        /// a layer's stored format; new layers take the image's
+        func format(of layer: Layer) throws -> PixelFormat {
+            let id = original[layer.id]?.attributes["colorspacename"] ?? colorspace
+            guard let format = PixelFormat(colorSpace: id) else { throw KraArchive.WriteError.unsupportedColorSpace(id) }
+            return format
+        }
         for layer in layers.flattened where layer.kind == .paint {
             let entries = [layer.filename] + (layer.keyframes?.map(\.frame) ?? [])
-            if let own = original[layer.id]?.attributes["colorspacename"], own != Self.rgba,
-               entries.contains(where: { save.pixels[$0] != nil }) {
-                throw KraArchive.WriteError.unsupportedColorSpace(own)
-            }
+            if entries.contains(where: { save.pixels[$0] != nil }) { _ = try format(of: layer) }
         }
 
-        rebuild(layerList, with: layers, original: original, sourceIDs: Set(sourceLayers.keys))
+        rebuild(layerList, with: layers, original: original, sourceIDs: Set(sourceLayers.keys), colorSpace: colorspace)
 
         // profile for layers without one
         let fallbackICC = (try? source?.data(at: "\(name)/annotations/icc"))
             ?? CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData() as Data?
         let fallbackSpace = fallbackICC.flatMap { CGColorSpace(iccData: $0 as CFData) }
-            ?? CGColorSpace(name: CGColorSpace.sRGB)!
 
         for layer in layers.flattened {
             let previous = sourceLayers[layer.id]
@@ -151,27 +154,33 @@ private struct KraWriter {
                     droppedFiles.insert(dir + layer.filename + ".keyframes.xml")
                 }
 
-                let iccPath = dir + layer.filename + ".icc"
-                var space = fallbackSpace
-                if sourceHas(iccPath), let data = try? source?.data(at: iccPath),
-                   let own = CGColorSpace(iccData: data as CFData) {
-                    space = own
-                } else if let fallbackICC {
-                    outputs[iccPath] = Output(data: fallbackICC, compressed: true)
-                }
-                for entry in Set(entries) {
-                    let path = dir + entry
-                    let tiles: Data?
-                    if let pixels = save.pixels[entry] {
-                        tiles = tiledData(of: pixels, in: space)
-                    } else if !sourceHas(path) {
-                        tiles = TileFormat.header(tiles: 0)
-                    } else {
-                        continue
+                let changed = entries.contains { save.pixels[$0] != nil }
+                let missing = entries.contains { !sourceHas(dir + $0) }
+                if changed || missing {
+                    let format = try format(of: layer)
+                    let iccPath = dir + layer.filename + ".icc"
+                    var space = format.defaultSpace
+                    if sourceHas(iccPath), let data = try? source?.data(at: iccPath),
+                       let own = CGColorSpace(iccData: data as CFData), format.fits(own) {
+                        space = own
+                    } else if let fallbackICC, let fallbackSpace, format.fits(fallbackSpace) {
+                        space = fallbackSpace
+                        outputs[iccPath] = Output(data: fallbackICC, compressed: true)
                     }
-                    guard let tiles else { throw KraArchive.PixelError.malformed("couldn't encode \(entry)") }
-                    outputs[path] = Output(data: tiles, compressed: false)
-                    outputs[path + ".defaultpixel"] = Output(data: Data([0, 0, 0, 0]), compressed: true)
+                    for entry in Set(entries) {
+                        let path = dir + entry
+                        let tiles: Data?
+                        if let pixels = save.pixels[entry] {
+                            tiles = tiledData(of: pixels, in: space, format: format)
+                        } else if !sourceHas(path) {
+                            tiles = TileFormat.header(tiles: 0, pixelSize: format.pixelSize)
+                        } else {
+                            continue
+                        }
+                        guard let tiles else { throw KraArchive.PixelError.malformed("couldn't encode \(entry)") }
+                        outputs[path] = Output(data: tiles, compressed: false)
+                        outputs[path + ".defaultpixel"] = Output(data: Data(count: format.pixelSize), compressed: true)
+                    }
                 }
 
                 if layer.isAnimated, let keyframes = layer.keyframes {
@@ -258,42 +267,46 @@ private struct KraWriter {
 
     // MARK: layer tree
 
-    private func normalizingOffsets(_ layer: Layer) -> Layer {
+    /// paint offsets as stored: a rewritten entry sits at the origin, a copied one keeps the source's offset
+    private func placed(_ layer: Layer, source: [Layer.ID: Layer]) -> Layer {
         var layer = layer
         if layer.kind == .paint {
-            if save.pixels[layer.filename] != nil {
-                layer.x = 0
-                layer.y = 0
+            let previous = source[layer.id]
+            func offset(of entry: String, stored: (x: Int, y: Int)?) -> (x: Int, y: Int) {
+                save.pixels[entry] == nil ? stored ?? (0, 0) : (0, 0)
             }
+            let own = previous.map { (x: $0.x, y: $0.y) }
+            (layer.x, layer.y) = offset(of: layer.filename, stored: own)
             layer.keyframes = layer.keyframes?.map { keyframe in
                 var keyframe = keyframe
-                if save.pixels[keyframe.frame] != nil {
-                    keyframe.x = 0
-                    keyframe.y = 0
-                }
+                // a layer animated since the last save keeps its entry as the first keyframe
+                let stored = previous?.keyframes?.first { $0.frame == keyframe.frame }.map { (x: $0.x, y: $0.y) }
+                    ?? (keyframe.frame == previous?.filename ? own : nil)
+                (keyframe.x, keyframe.y) = offset(of: keyframe.frame, stored: stored)
                 return keyframe
             }
         }
-        layer.children = layer.children?.map(normalizingOffsets)
+        layer.children = layer.children?.map { placed($0, source: source) }
         return layer
     }
 
     /// reorders `list` to `layers` reusing original elements; unparsed ones go last
     private func rebuild(_ list: AEXMLElement, with layers: [Layer], original: [Layer.ID: AEXMLElement],
-                         sourceIDs: Set<Layer.ID>) {
+                         sourceIDs: Set<Layer.ID>, colorSpace: String) {
         let unread = list.children.filter { el in
             guard el.name == "layer", let id = Self.uuid(of: el) else { return true }
             return !sourceIDs.contains(id)
         }
         for child in list.children { child.removeFromParent() }
         for layer in layers {
-            let el = original[layer.id] ?? AEXMLElement(name: "layer", attributes: Self.newAttributes(layer))
+            let el = original[layer.id] ?? AEXMLElement(name: "layer", attributes: Self.newAttributes(layer, colorSpace: colorSpace))
             el.removeFromParent()
             Self.apply(layer, to: el)
             list.addChild(el)
             if layer.kind == .group {
                 let children = el.children.first { $0.name == "layers" } ?? el.addChild(name: "layers")
-                rebuild(children, with: layer.children ?? [], original: original, sourceIDs: sourceIDs)
+                rebuild(children, with: layer.children ?? [], original: original, sourceIDs: sourceIDs,
+                        colorSpace: colorSpace)
             }
         }
         for el in unread { list.addChild(el) }
@@ -304,8 +317,8 @@ private struct KraWriter {
     }
 
     /// Krita defaults for a new layer
-    private static func newAttributes(_ layer: Layer) -> [String: String] {
-        var attributes = ["collapsed": "0", "colorspacename": rgba, "channelflags": "",
+    private static func newAttributes(_ layer: Layer, colorSpace: String) -> [String: String] {
+        var attributes = ["collapsed": "0", "colorspacename": colorSpace, "channelflags": "",
                           "intimeline": layer.kind == .paint ? "1" : "0"]
         if layer.kind == .paint {
             attributes["onionskin"] = "0"

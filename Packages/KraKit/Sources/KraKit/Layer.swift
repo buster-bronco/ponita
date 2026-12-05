@@ -46,6 +46,8 @@ public struct Layer : Identifiable, Equatable, Sendable {
     /// Offset of the layer's pixel data from the image origin.
     public var x: Int
     public var y: Int
+    /// Krita colorspace id of the layer's pixels; nil means the image's
+    public var colorSpace: String?
     public var children: [Layer]?
     /// Generator layers only.
     public var generator: Generator?
@@ -94,7 +96,7 @@ extension Layer {
             id: UUID(), name: name, visible: true, kind: kind, opacity: Self.maxOpacity,
             selected: false, locked: false, compositeOp: "normal", inheritsAlpha: false,
             alphaLocked: false, passThrough: false, colorLabel: .none, filename: filename,
-            x: 0, y: 0, children: kind == .group ? [] : nil, generator: nil, keyframes: nil)
+            x: 0, y: 0, colorSpace: nil, children: kind == .group ? [] : nil, generator: nil, keyframes: nil)
     }
 
     /// Krita's name prefix for a new layer of `kind`.

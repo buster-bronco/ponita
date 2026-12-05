@@ -7,6 +7,8 @@ public struct KraDocument {
     public let name: String
     public let width: Int
     public let height: Int
+    /// Krita colorspace id of the image, like `RGBA` or `GRAYAU16`
+    public let colorSpace: String
     /// Top of stack first.
     public let layers: [Layer]
     /// nil for a file with no animation settings saved.
@@ -24,6 +26,7 @@ extension KraArchive {
             name: name,
             width: image.attributes["width"].flatMap(Int.init) ?? 0,
             height: image.attributes["height"].flatMap(Int.init) ?? 0,
+            colorSpace: image.attributes["colorspacename"] ?? "RGBA",
             layers: parseLayers(image["layers"], in: name),
             animation: index.flatMap { Animation($0.root) } ?? Animation(image["animation"]))
     }
@@ -71,6 +74,7 @@ extension KraArchive {
                 filename: filename,
                 x: parsedAttributes["x"].flatMap(Int.init) ?? 0,
                 y: parsedAttributes["y"].flatMap(Int.init) ?? 0,
+                colorSpace: parsedAttributes["colorspacename"],
                 children: kind == .group ? parseLayers(el["layers"], in: document) : nil,
                 generator: generator,
                 keyframes: parsedAttributes["keyframes"].flatMap { file in
