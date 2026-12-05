@@ -28,15 +28,18 @@ enum Library {
         return dest
     }
 
-    private static func uniqueURL(for name: String) -> URL {
+    /// `name` in the library, numbered when taken; names clash whatever their case
+    static func uniqueURL(for name: String) -> URL {
+        let taken = Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [])
+            .map { $0.lowercased() })
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
-        var url = folder.appending(path: name)
+        var candidate = name
         var n = 2
-        while FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-            url = folder.appending(path: "\(base) \(n).\(ext)")
+        while taken.contains(candidate.lowercased()) {
+            candidate = "\(base) \(n).\(ext)"
             n += 1
         }
-        return url
+        return folder.appending(path: candidate)
     }
 }
