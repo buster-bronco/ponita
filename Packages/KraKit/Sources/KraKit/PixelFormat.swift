@@ -2,7 +2,7 @@ import Accelerate
 import CoreGraphics
 
 /// how a Krita colorspace's pixels are stored in a layer entry
-public struct PixelFormat: Sendable, Equatable {
+public struct PixelFormat: Sendable, Hashable {
     public enum Model: Sendable {
         case rgb
         case gray
@@ -30,9 +30,14 @@ public struct PixelFormat: Sendable, Equatable {
         self.id = id
     }
 
+    /// every format KraKit reads and writes
+    public static let paintable = ["RGBA", "RGBA16", "RGBAF16", "RGBAF32", "GRAYA", "GRAYAU16", "GRAYAF16", "GRAYAF32"]
+        .compactMap(PixelFormat.init(colorSpace:))
+
     /// colour channels plus alpha
     var channels: Int { model == .rgb ? 4 : 2 }
-    var pixelSize: Int { channels * bitsPerComponent / 8 }
+    /// bytes in one pixel
+    public var pixelSize: Int { channels * bitsPerComponent / 8 }
     /// integer RGB is stored BGRA, float RGB as RGBA
     var storesBGRA: Bool { model == .rgb && !isFloat }
 

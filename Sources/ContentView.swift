@@ -6,40 +6,54 @@ import KraKit
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var files: [URL] = []
+    @State private var path: [URL] = []
     @State private var importing = false
-    @State private var importError: String?
+    @State private var creating = false
+    @State private var failure: (title: String, message: String)?
     @State private var ops = FileOps()
     @State private var cache = CanvasCache()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List(files, id: \.self) { url in
                 NavigationLink(url.deletingPathExtension().lastPathComponent, value: url)
             }
             .overlay {
                 if files.isEmpty {
-                    ContentUnavailableView("No Files", systemImage: "doc",
-                        description: Text("Import a .kra, or add one in Files under On My iPad › Ponita."))
+                    ContentUnavailableView {
+                        Label("No Files", systemImage: "doc")
+                    } description: {
+                        Text("Start a canvas, import a .kra, or add one in Files under On My iPad › Ponita.")
+                    } actions: {
+                        Button("New Canvas") { creating = true }
+                    }
                 }
             }
             .navigationTitle("Ponita")
             .navigationDestination(for: URL.self) { CanvasView(url: $0) }
             .toolbar {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
+                Button("New Canvas", systemImage: "plus") { creating = true }
+                    .keyboardShortcut("n")
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.kra],
                           allowsMultipleSelection: true) { result in
                 do {
                     for url in try result.get() { try Library.importFile(url) }
                 } catch {
-                    importError = error.localizedDescription
+                    failure = ("Import failed", error.localizedDescription)
                 }
                 reload()
             }
-            .alert("Import failed", isPresented: .constant(importError != nil)) {
-                Button("OK") { importError = nil }
+            .sheet(isPresented: $creating) {
+                NewCanvasSheet { blank, name in
+                    Task { await create(blank, named: name) }
+                }
+            }
+            .alert(failure?.title ?? "", isPresented: .constant(failure != nil)) {
+                Button("OK") { failure = nil }
             } message: {
-                Text(importError ?? "")
+                Text(failure?.message ?? "")
             }
             .refreshable { reload() }
         }
@@ -49,6 +63,22 @@ struct ContentView: View {
         .task { reload() }
         // Files app can change Documents/ while we're away.
         .onChange(of: scenePhase) { if scenePhase == .active { reload() } }
+    }
+
+    /// writes the file, then opens it
+    private func create(_ blank: KraBlank, named name: String) async {
+        do {
+            let url = try await ops.run("Creating…") {
+                // numbered when the name was taken since the sheet checked it
+                let url = Library.uniqueURL(for: name + ".kra")
+                try await Task.detached { try KraArchive.create(blank, named: name, at: url) }.value
+                return url
+            }
+            reload()
+            path = [url]
+        } catch {
+            failure = ("Couldn’t create the canvas", error.localizedDescription)
+        }
     }
 
     private func reload() {

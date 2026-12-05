@@ -30,8 +30,7 @@ enum Library {
 
     /// `name` in the library, numbered when taken; names clash whatever their case
     static func uniqueURL(for name: String) -> URL {
-        let taken = Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [])
-            .map { $0.lowercased() })
+        let taken = takenNames
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = name
@@ -41,5 +40,26 @@ enum Library {
             n += 1
         }
         return folder.appending(path: candidate)
+    }
+
+    enum NameProblem {
+        case empty
+        /// a path separator, or a leading period that would hide the file
+        case illegal
+        case taken
+    }
+
+    /// what stops `name`, a file name without its extension, being used in the library
+    static func problem(with name: String) -> NameProblem? {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return .empty }
+        if name.hasPrefix(".") || name.contains("/") || name.contains(":") { return .illegal }
+        return takenNames.contains("\(name).kra".lowercased()) ? .taken : nil
+    }
+
+    /// lowercased names of everything in the folder
+    private static var takenNames: Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [])
+            .map { $0.lowercased() })
     }
 }
