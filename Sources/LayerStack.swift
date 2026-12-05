@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import KraKit
 
 /// A document's layers with the pixels needed to draw them and paint on them.
@@ -23,6 +24,8 @@ struct LayerStack {
         /// by frame entry
         let frames: [Layer.ID: [String: CGImage]]
         let space: CGColorSpace?
+        /// mergedimage.png of a file KraKit can't save, whose layers don't decode
+        let preview: CGImage?
     }
 
     nonisolated static func decode(_ url: URL) throws -> Decoded {
@@ -52,7 +55,12 @@ struct LayerStack {
             }
         }
         load(doc.layers)
-        return Decoded(document: doc, images: images, frames: frames, space: kra.colorSpace(of: doc))
+        let preview = doc.unwritableColorSpace == nil ? nil
+            : (try? kra.data(at: "mergedimage.png"))
+                .flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        return Decoded(document: doc, images: images, frames: frames, space: kra.colorSpace(of: doc),
+                       preview: preview)
     }
 
     init(_ decoded: Decoded) {

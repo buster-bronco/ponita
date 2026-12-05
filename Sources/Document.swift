@@ -17,14 +17,17 @@ final class Document {
     private(set) var history = History()
     /// colorspace id of a file KraKit can't save, like `CMYKA`; nothing can be edited then
     let readOnly: String?
+    /// the file's flattened image, drawn in place of the layers of a read-only file
+    let preview: CGImage?
 
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
     private var session: (name: String, before: LayerTreeEdit.Snapshot)?
 
-    init(stack: LayerStack, selection: Layer.ID?, readOnly: String? = nil) {
+    init(stack: LayerStack, selection: Layer.ID?, readOnly: String? = nil, preview: CGImage? = nil) {
         self.stack = stack
         self.selection = selection
         self.readOnly = readOnly
+        self.preview = preview
         self.time = stack.animation?.currentTime ?? 0
     }
 

@@ -242,8 +242,13 @@ struct CanvasView: View {
         return ZStack {
             Checkerboard()
             // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
-            LayerStackView(layers: stack.layers, stack: stack)
-                .compositingGroup()
+            if let preview = document.preview {
+                Image(decorative: preview, scale: 1)
+                    .resizable()
+            } else {
+                LayerStackView(layers: stack.layers, stack: stack)
+                    .compositingGroup()
+            }
             if let session = transforming {
                 SelectionOutline(area: session.movedArea, lasso: [],
                                  imageSize: stack.size, zoom: transform.zoom)
@@ -389,7 +394,7 @@ struct CanvasView: View {
             }
             let stack = LayerStack(decoded)
             document = Document(stack: stack, selection: stack.layers.selectedID,
-                                readOnly: decoded.document.unwritableColorSpace)
+                                readOnly: decoded.document.unwritableColorSpace, preview: decoded.preview)
         } catch {
             message = "Couldn't open: \(error)"
         }
