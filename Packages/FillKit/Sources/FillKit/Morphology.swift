@@ -51,12 +51,22 @@ extension Mask {
 
     /// the higher coverage of the two at each pixel
     public func union(_ other: Mask) -> Mask {
-        Mask(width: width, height: height, values: zip(values, other.values).map(max))
+        combined(with: other, max)
     }
 
     /// the lower coverage of the two at each pixel
     public func intersection(_ other: Mask) -> Mask {
-        Mask(width: width, height: height, values: zip(values, other.values).map(min))
+        combined(with: other, min)
+    }
+
+    private func combined(with other: Mask, _ pick: (UInt8, UInt8) -> UInt8) -> Mask {
+        var out = self
+        out.values.withUnsafeMutableBufferPointer { out in
+            other.values.withUnsafeBufferPointer { other in
+                for i in out.indices { out[i] = pick(out[i], other[i]) }
+            }
+        }
+        return out
     }
 
     /// this mask cleared wherever `other` is covered
