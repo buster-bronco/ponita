@@ -1,6 +1,8 @@
 # Ponita
 
-iPad painting app that reads and writes Krita `.kra` files.
+iPad painting app that reads and writes Krita `.kra` files. 
+
+Ponita is an independent project for myself. It is not affiliated with the Krita Foundation. I hope you find it useful.
 
 ## Layout
 
