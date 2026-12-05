@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var path: [CanvasFile] = []
     @State private var importing = false
     @State private var creating = false
+    @State private var renaming: URL?
     @State private var failure: (title: String, message: String)?
     @State private var ops = FileOps()
     @State private var cache = CanvasCache()
@@ -17,6 +18,9 @@ struct ContentView: View {
         NavigationStack(path: $path) {
             List(files, id: \.self) { url in
                 NavigationLink(url.deletingPathExtension().lastPathComponent, value: CanvasFile(url))
+                    .contextMenu {
+                        Button("Rename…", systemImage: "pencil") { renaming = url }
+                    }
             }
             .overlay {
                 if files.isEmpty {
@@ -55,6 +59,7 @@ struct ContentView: View {
             } message: {
                 Text(failure?.message ?? "")
             }
+            .renaming($renaming) { _, _ in reload() }
             .refreshable { reload() }
         }
         .environment(ops)

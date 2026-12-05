@@ -48,14 +48,34 @@ enum Library {
         /// a path separator, or a leading period that would hide the file
         case illegal
         case taken
+
+        func message(for name: String) -> String {
+            switch self {
+            case .empty: "Give the canvas a name."
+            case .illegal: "A name can’t contain “/” or “:” or start with a period."
+            case .taken: "A canvas named “\(name.trimmingCharacters(in: .whitespaces))” already exists."
+            }
+        }
     }
 
     /// what stops `name`, a file name without its extension, being used in the library
-    static func problem(with name: String) -> NameProblem? {
+    /// the name `url` has now is free for it to keep, in any case
+    static func problem(with name: String, replacing url: URL? = nil) -> NameProblem? {
         let name = name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return .empty }
         if name.hasPrefix(".") || name.contains("/") || name.contains(":") { return .illegal }
-        return takenNames.contains("\(name).kra".lowercased()) ? .taken : nil
+        let file = "\(name).kra".lowercased()
+        return file != url?.lastPathComponent.lowercased() && takenNames.contains(file) ? .taken : nil
+    }
+
+    /// moves `url` to `name`, a file name without its extension; numbered when taken
+    static func rename(_ url: URL, to name: String) throws -> URL {
+        let file = name + ".kra"
+        // its own name in another case isn't a clash
+        let new = file.lowercased() == url.lastPathComponent.lowercased()
+            ? folder.appending(path: file) : uniqueURL(for: file)
+        try FileManager.default.moveItem(at: url, to: new)
+        return new
     }
 
     /// lowercased names of everything in the folder

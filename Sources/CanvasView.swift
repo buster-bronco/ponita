@@ -16,6 +16,7 @@ struct CanvasView: View {
     @State private var document: Document?
     @State private var message = "Loading…"
     @State private var saveFailure: SaveFailure?
+    @State private var renaming: URL?
 
     private struct SaveFailure {
         let message: String
@@ -182,6 +183,11 @@ struct CanvasView: View {
         }
         .navigationTitle(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
         .navigationBarBackButtonHidden()
+        .toolbarTitleMenu {
+            Button("Rename…", systemImage: "pencil") { renaming = file.url }
+                .disabled(drawing || transforming != nil || ops.busy != nil)
+        }
+        .renaming($renaming) { _, new in file.url = new }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Ponita", systemImage: "chevron.backward") { Task { await save(leaving: true) } }

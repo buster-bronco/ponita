@@ -188,12 +188,7 @@ struct NewCanvasSheet: View {
     }
 
     private var nameProblem: String? {
-        switch Library.problem(with: name) {
-        case .empty: "Give the canvas a name."
-        case .illegal: "A name can’t contain “/” or “:” or start with a period."
-        case .taken: "A canvas named “\(name.trimmingCharacters(in: .whitespaces))” already exists."
-        case nil: nil
-        }
+        Library.problem(with: name)?.message(for: name)
     }
 
     private var sizeProblem: String? {
