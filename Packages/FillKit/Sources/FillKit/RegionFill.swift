@@ -53,3 +53,23 @@ public func flood(_ free: Mask, fromX x: Int, y: Int) -> Mask {
     }
     return out.mapped(reached)
 }
+
+/// flood `free` from every pixel of `seeds`
+func flood(_ free: Mask, from seeds: Mask) -> Mask {
+    // open is 1, flooded is 255
+    var open = [UInt8](repeating: 1, count: 256)
+    open[0] = 0
+    var reached = [UInt8](repeating: 0, count: 256)
+    reached[255] = 255
+    var out = free.mapped(open)
+    let width = free.width
+    out.withBuffer { buffer in
+        let values = buffer.data.assumingMemoryBound(to: UInt8.self)
+        // skip seeds already flooded
+        for i in seeds.values.indices where seeds.values[i] != 0 && values[i] == 1 {
+            _ = vImageFloodFill_Planar8(&buffer, nil, vImagePixelCount(i % width), vImagePixelCount(i / width), 255, 4,
+                                        vImage_Flags(kvImageNoFlags))
+        }
+    }
+    return out.mapped(reached)
+}
