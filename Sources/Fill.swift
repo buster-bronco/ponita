@@ -4,7 +4,7 @@ import KraKit
 
 /// what a fill covers, as Krita's Fill Mode
 enum FillMode: String, Codable, CaseIterable, Identifiable {
-    case contiguous, similar, selection
+    case contiguous, similar, selection, lasso
 
     var id: Self { self }
 
@@ -13,6 +13,7 @@ enum FillMode: String, Codable, CaseIterable, Identifiable {
         case .contiguous: "Contiguous Region"
         case .similar: "Regions of Similar Color"
         case .selection: "Current Selection"
+        case .lasso: "Lasso Around Line Art"
         }
     }
 
@@ -21,6 +22,7 @@ enum FillMode: String, Codable, CaseIterable, Identifiable {
         case .contiguous: "drop.fill"
         case .similar: "circle.grid.2x2.fill"
         case .selection: "lasso.badge.sparkles"
+        case .lasso: "lasso"
         }
     }
 }
@@ -58,6 +60,19 @@ struct FillOptions: Codable, Equatable {
     var labels: Set<Layer.ColorLabel> = [.blue]
     var region = RegionFill()
     var useSelectionAsBoundary = true
+    var lasso = LassoFill()
+}
+
+/// why a lasso fill painted nothing
+enum LassoFillMiss {
+    case noLineArt, nothingEnclosed
+
+    var message: String {
+        switch self {
+        case .noLineArt: "No visible layer has the line art color label"
+        case .nothingEnclosed: "Nothing enclosed inside the lasso"
+        }
+    }
 }
 
 extension Document {
@@ -80,15 +95,39 @@ extension Document {
         recordPaint("Fill", surface: surface, tile: tile, keyEdit: target.keyEdit)
     }
 
+    /// lasso fill using the labeled layers as line art
+    /// the painted layer is left out of the line art
+    func lassoFill(_ points: [CGPoint], options: FillOptions, color: CGColor, opacity: CGFloat) -> LassoFillMiss? {
+        guard points.count >= 3 else { return nil }
+        let layers = Self.labeled(stack.layers, labels: options.labels, excluding: selection)
+        guard !layers.isEmpty, let lineArt = composite(layers) else { return .noLineArt }
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        path.closeSubpath()
+        let mask = options.lasso.mask(line: options.lasso.lineArt(in: lineArt), lasso: Mask(path, size: stack.size))
+        guard mask.bounds != nil else { return .nothingEnclosed }
+        // a miss makes no keyframe
+        guard let target = strokeTarget() else { return nil }
+        let tile = target.surface.fill(mask, color: color, opacity: opacity,
+                                       alphaLocked: stack.alphaLocked(selection), clip: selectionArea)
+        recordPaint("Fill", surface: target.surface, tile: tile, keyEdit: target.keyEdit)
+        return nil
+    }
+
     private func reference(_ options: FillOptions, target: PaintSurface) -> RGBAImage? {
         let layers: [Layer]
         switch options.reference {
         case .current: return RGBAImage(target.snapshot, size: stack.size)
         case .all: layers = stack.layers
-        case .labeled: layers = Self.labeled(stack.layers, labels: options.labels)
+        case .labeled: layers = Self.labeled(stack.layers, labels: options.labels, excluding: nil)
         }
         // no labeled layers falls back to the current layer
         guard !layers.isEmpty else { return RGBAImage(target.snapshot, size: stack.size) }
+        return composite(layers)
+    }
+
+    /// `layers` drawn together at canvas size
+    private func composite(_ layers: [Layer]) -> RGBAImage? {
         let renderer = ImageRenderer(content: LayerStackView(layers: layers, stack: stack)
             .compositingGroup()
             .frame(width: stack.size.width, height: stack.size.height))
@@ -97,12 +136,13 @@ extension Document {
     }
 
     /// the visible layers carrying one of `labels`; a labeled group comes whole, and other groups keep only their labeled layers
-    private static func labeled(_ layers: [Layer], labels: Set<Layer.ColorLabel>) -> [Layer] {
+    /// skips the `excluding` layer
+    private static func labeled(_ layers: [Layer], labels: Set<Layer.ColorLabel>, excluding: Layer.ID?) -> [Layer] {
         layers.compactMap { layer in
-            guard layer.visible else { return nil }
+            guard layer.visible, layer.id != excluding else { return nil }
             if labels.contains(layer.colorLabel) { return layer }
             guard let children = layer.children else { return nil }
-            let kept = labeled(children, labels: labels)
+            let kept = labeled(children, labels: labels, excluding: excluding)
             guard !kept.isEmpty else { return nil }
             var group = layer
             group.children = kept

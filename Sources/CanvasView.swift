@@ -44,6 +44,9 @@ struct CanvasView: View {
         }
     }
 
+    /// hint shown when a lasso fill paints nothing
+    @State private var fillMiss: LassoFillMiss?
+
     // transforming
     @State private var transforming: TransformSession?
     @AppStorage("transformLockWidth") private var lockWidth = false
@@ -103,8 +106,21 @@ struct CanvasView: View {
                 BrushBar(brush: $brushes[index], erasing: $erasing)
                     .padding(.bottom, 16)
             } else if tool == .fill {
-                FillBar(options: fillOptions)
-                    .padding(.bottom, 16)
+                VStack {
+                    if let fillMiss {
+                        Text(fillMiss.message)
+                            .font(.footnote)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .task {
+                                try? await Task.sleep(for: .seconds(4))
+                                self.fillMiss = nil
+                            }
+                    }
+                    FillBar(options: fillOptions)
+                }
+                .padding(.bottom, 16)
             } else if let document, tool == .marquee {
                 Group {
                     if let surface = transforming?.surface {
@@ -291,8 +307,13 @@ struct CanvasView: View {
                 case .marquee:
                     lasso = [sample.point]
                 case .fill:
-                    document.fill(at: sample.point, options: fillOptions.wrappedValue,
-                                  color: brush.color, opacity: brush.opacity)
+                    fillMiss = nil
+                    if fillOptions.wrappedValue.mode == .lasso {
+                        lasso = [sample.point]
+                    } else {
+                        document.fill(at: sample.point, options: fillOptions.wrappedValue,
+                                      color: brush.color, opacity: brush.opacity)
+                    }
                 }
             },
             onExtend: { samples in
@@ -322,7 +343,12 @@ struct CanvasView: View {
                 strokeKeyEdit = nil
                 transforming?.drag = nil
                 if !lasso.isEmpty {
-                    document.select(selectionMode.apply(lasso, to: document.selectionArea))
+                    if tool == .fill {
+                        fillMiss = document.lassoFill(lasso, options: fillOptions.wrappedValue,
+                                                      color: brush.color, opacity: brush.opacity)
+                    } else {
+                        document.select(selectionMode.apply(lasso, to: document.selectionArea))
+                    }
                     lasso = []
                 }
             }))

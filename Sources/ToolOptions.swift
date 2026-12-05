@@ -117,6 +117,22 @@ struct FillBar: View {
         Binding { CGFloat(options.region.spread) } set: { options.region.spread = Int($0.rounded()) }
     }
 
+    private var gap: Binding<CGFloat> {
+        Binding { CGFloat(options.lasso.gap) } set: { options.lasso.gap = Int($0.rounded()) }
+    }
+
+    private var autoExpand: Binding<Bool> {
+        Binding { options.lasso.expand == nil } set: { options.lasso.expand = $0 ? nil : options.lasso.reach }
+    }
+
+    private var expand: Binding<CGFloat> {
+        Binding { CGFloat(options.lasso.reach) } set: { options.lasso.expand = Int($0.rounded()) }
+    }
+
+    private var lineThreshold: Binding<CGFloat> {
+        Binding { CGFloat(options.lasso.lineThreshold) } set: { options.lasso.lineThreshold = Int($0.rounded()) }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Button {
@@ -137,19 +153,27 @@ struct FillBar: View {
                 .pickerStyle(.segmented)
                 .labelStyle(.iconOnly)
                 .fixedSize()
-                if options.mode != .selection {
-                    HStack {
-                        Text("Threshold")
-                        Slider(value: threshold, in: 1...100)
-                            .frame(width: 140)
-                            .accessibilityLabel("Threshold")
-                            .accessibilityValue("\(options.region.threshold)")
-                        Text("\(options.region.threshold)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, alignment: .trailing)
-                    }
-                    .fixedSize()
+                if options.mode == .lasso {
+                    slider("Close Gaps", value: gap, range: 0...64, text: "\(options.lasso.gap)")
+                    labelsButton
+                    Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
+                        .labelStyle(.iconOnly)
+                        .popover(isPresented: $showingMore) {
+                            Form {
+                                Toggle("Expand Under Line Art Automatically", isOn: autoExpand)
+                                SliderRow(title: "Expand", value: expand, range: 0...64,
+                                          text: "\(options.lasso.reach) px")
+                                    .disabled(options.lasso.expand == nil)
+                                SliderRow(title: "Line Art", value: lineThreshold, range: 0...99,
+                                          text: "\(options.lasso.lineThreshold)%")
+                                Toggle("Fill Narrow Areas", isOn: $options.lasso.fillsNarrowAreas)
+                                Toggle("Anti-aliasing", isOn: $options.lasso.antialias)
+                            }
+                            .frame(width: 380, height: 320)
+                            .presentationCompactAdaptation(.popover)
+                        }
+                } else if options.mode != .selection {
+                    slider("Threshold", value: threshold, range: 1...100, text: "\(options.region.threshold)")
                     Menu {
                         Picker("Reference", selection: $options.reference) {
                             ForEach(FillReference.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
@@ -165,28 +189,7 @@ struct FillBar: View {
                     .accessibilityLabel("Reference")
                     .accessibilityValue(options.reference.title)
                     .fixedSize()
-                    if options.reference == .labeled {
-                        Button {
-                            showingLabels.toggle()
-                        } label: {
-                            HStack(spacing: -6) {
-                                ForEach(labels.filter(options.labels.contains)) { label in
-                                    Circle().fill(label.color ?? .clear)
-                                        .stroke(.background, lineWidth: 1.5)
-                                        .frame(width: 18, height: 18)
-                                }
-                                if options.labels.isEmpty { Image(systemName: "circle.dashed") }
-                            }
-                        }
-                        .accessibilityLabel("Labels Used")
-                        .popover(isPresented: $showingLabels) {
-                            ColorLabelPicker(labels: labels, isSelected: options.labels.contains) { label in
-                                if options.labels.remove(label) == nil { options.labels.insert(label) }
-                            }
-                            .padding()
-                            .presentationCompactAdaptation(.popover)
-                        }
-                    }
+                    if options.reference == .labeled { labelsButton }
                     Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
                         .labelStyle(.iconOnly)
                         .popover(isPresented: $showingMore) {
@@ -205,5 +208,45 @@ struct FillBar: View {
         .padding(.vertical, 8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .tint(.primary)
+    }
+
+    private func slider(_ title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>,
+                        text: String) -> some View {
+        HStack {
+            Text(title)
+            Slider(value: value, in: range)
+                .frame(width: 140)
+                .accessibilityLabel(title)
+                .accessibilityValue(text)
+            Text(text)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 28, alignment: .trailing)
+        }
+        .fixedSize()
+    }
+
+    /// button that opens the label picker
+    private var labelsButton: some View {
+        Button {
+            showingLabels.toggle()
+        } label: {
+            HStack(spacing: -6) {
+                ForEach(labels.filter(options.labels.contains)) { label in
+                    Circle().fill(label.color ?? .clear)
+                        .stroke(.background, lineWidth: 1.5)
+                        .frame(width: 18, height: 18)
+                }
+                if options.labels.isEmpty { Image(systemName: "circle.dashed") }
+            }
+        }
+        .accessibilityLabel("Labels Used")
+        .popover(isPresented: $showingLabels) {
+            ColorLabelPicker(labels: labels, isSelected: options.labels.contains) { label in
+                if options.labels.remove(label) == nil { options.labels.insert(label) }
+            }
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
