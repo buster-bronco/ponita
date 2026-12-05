@@ -16,25 +16,33 @@ struct LayerStack {
     /// Every keyframe's pixels of each animated paint layer, by frame entry, so clones share one.
     private(set) var frames: [Layer.ID: [String: PaintSurface]]
 
-    init(_ kra: KraArchive) throws {
+    /// a file's layer tree and decoded pixels, before any surface is made
+    struct Decoded: Sendable {
+        let document: KraDocument
+        let images: [Layer.ID: CGImage]
+        /// by frame entry
+        let frames: [Layer.ID: [String: CGImage]]
+        let space: CGColorSpace?
+    }
+
+    nonisolated static func decode(_ url: URL) throws -> Decoded {
+        let kra = try KraArchive(url: url)
         let doc = try kra.document()
-        var surfaces: [Layer.ID: PaintSurface] = [:]
-        var frames: [Layer.ID: [String: PaintSurface]] = [:]
+        var images: [Layer.ID: CGImage] = [:]
+        var frames: [Layer.ID: [String: CGImage]] = [:]
 
         func load(_ layers: [Layer]) {
             for layer in layers {
                 switch layer.kind {
                 case .paint:
                     if let keyframes = layer.keyframes {
-                        var entries: [String: PaintSurface] = [:]
+                        var entries: [String: CGImage] = [:]
                         for keyframe in keyframes where entries[keyframe.frame] == nil {
-                            if let image = try? kra.image(of: layer, in: doc, keyframe: keyframe) {
-                                entries[keyframe.frame] = PaintSurface(image: image)
-                            }
+                            entries[keyframe.frame] = try? kra.image(of: layer, in: doc, keyframe: keyframe)
                         }
                         frames[layer.id] = entries
                     } else if let image = try? kra.image(of: layer, in: doc) {
-                        surfaces[layer.id] = PaintSurface(image: image)
+                        images[layer.id] = image
                     }
                 case .group:
                     load(layer.children ?? [])
@@ -44,17 +52,21 @@ struct LayerStack {
             }
         }
         load(doc.layers)
+        return Decoded(document: doc, images: images, frames: frames, space: kra.colorSpace(of: doc))
+    }
 
+    init(_ decoded: Decoded) {
+        let doc = decoded.document
         self.size = CGSize(width: doc.width, height: doc.height)
         self.format = PixelFormat(colorSpace: doc.colorSpace).flatMap { pixels in
-            kra.colorSpace(of: doc).map {
+            decoded.space.map {
                 SurfaceFormat(bitsPerComponent: pixels.bitsPerComponent, isFloat: pixels.isFloat, space: $0)
             }
         } ?? .standard
         self.layers = doc.layers
+        self.surfaces = decoded.images.compactMapValues { PaintSurface(image: $0) }
+        self.frames = decoded.frames.mapValues { $0.compactMapValues { PaintSurface(image: $0) } }
         self.animation = doc.animation ?? (frames.isEmpty ? nil : .kritaDefault)
-        self.surfaces = surfaces
-        self.frames = frames
         seek(to: animation?.currentTime ?? 0)
     }
 

@@ -9,6 +9,7 @@ struct CanvasView: View {
     @State private var tool = Tool.brush
 
     let url: URL // currently open file
+    @Environment(FileOps.self) private var ops
     @State private var document: Document?
     @State private var message = "Loading…"
 
@@ -96,7 +97,9 @@ struct CanvasView: View {
         .contentShape(Rectangle())
         // an overlay, so showing it doesn't resize the container and move the canvas
         .overlay(alignment: .bottom) {
-            if tool == .brush, let index = brushes.firstIndex(where: { $0.id == brushID }) {
+            if document?.readOnly != nil || document == nil {
+                EmptyView()
+            } else if tool == .brush, let index = brushes.firstIndex(where: { $0.id == brushID }) {
                 BrushBar(brush: $brushes[index], erasing: $erasing)
                     .padding(.bottom, 16)
             } else if tool == .fill {
@@ -129,7 +132,7 @@ struct CanvasView: View {
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if let document {
+            if let document, document.readOnly == nil {
                 HStack {
                     Button { showingTimeline.toggle() } label: {
                         Label { Text("\(document.time)").monospacedDigit() } icon: {
@@ -151,48 +154,11 @@ struct CanvasView: View {
                 .padding(16)
             }
         }
-        .navigationTitle(url.deletingPathExtension().lastPathComponent)
+        .navigationTitle(title)
         .toolbar {
             if let document {
-                Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
-                    .keyboardShortcut("z")
-                    // mid-stroke, undo would swap pixels under the brush
-                    .disabled(!document.canUndo || drawing || transforming != nil)
-                    .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
-                Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!document.canRedo || drawing || transforming != nil)
-                    .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
+                toolbar(document)
             }
-            Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
-                withAnimation(.snappy) { transform = ViewTransform() }
-            }
-            // presets open from the brush once it's the active tool
-            Button("Brush", systemImage: tool == .brush ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
-                if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
-            }
-                .popover(isPresented: $showingBrushes) {
-                    BrushList(brushes: $brushes, selection: $brushID)
-                        .frame(minWidth: 500, minHeight: 400)
-                        .presentationCompactAdaptation(.popover)
-                }
-            Toggle("Marquee", systemImage: "lasso", isOn: Binding(
-                get: { tool == .marquee },
-                set: { tool = $0 ? .marquee : .brush }))
-                .toggleStyle(.button)
-            Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
-                get: { tool == .fill },
-                set: { tool = $0 ? .fill : .brush }))
-                .toggleStyle(.button)
-            Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
-                .popover(isPresented: $showingLayers) {
-                    if let document {
-                        LayerList(fillColor: brush.color)
-                            .environment(document)
-                            .frame(minWidth: 500, minHeight: 600)
-                            .presentationCompactAdaptation(.popover)
-                    }
-                }
         }
         .navigationBarTitleDisplayMode(.inline)
         .gesture(FingerPanGesture { d in navigate { $0.pan(by: d) } })
@@ -202,13 +168,69 @@ struct CanvasView: View {
         .gesture(FingerRotateGesture { delta, at in
             navigate { $0.rotate(by: delta, about: fromCenter(at)) }
         })
-        .task(id: url) { load() }
+        .task(id: url) { await load() }
         // anything that moves on from the transform applies it, as Krita's tool switch does
         .onChange(of: tool) { if let document { applyTransform(document) } }
         .onChange(of: document?.selection) { if let document { applyTransform(document) } }
         .onChange(of: document?.time) { if let document { applyTransform(document) } }
         .onChange(of: showingLayers) { if showingLayers, let document { applyTransform(document) } }
         .onDisappear { if let document { applyTransform(document) } }
+    }
+
+    private var title: String {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let model = document?.readOnly else { return name }
+        return "\(name) · \(model) · view only"
+    }
+
+    @ToolbarContentBuilder
+    private func toolbar(_ document: Document) -> some ToolbarContent {
+        if document.readOnly == nil {
+            ToolbarItemGroup(placement: .automatic) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
+                    .keyboardShortcut("z")
+                    // mid-stroke, undo would swap pixels under the brush
+                    .disabled(!document.canUndo || drawing || transforming != nil || ops.busy != nil)
+                    .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
+                Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!document.canRedo || drawing || transforming != nil || ops.busy != nil)
+                    .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
+                fitButton
+                // presets open from the brush once it's the active tool
+                Button("Brush", systemImage: tool == .brush ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
+                    if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
+                }
+                    .popover(isPresented: $showingBrushes) {
+                        BrushList(brushes: $brushes, selection: $brushID)
+                            .frame(minWidth: 500, minHeight: 400)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                Toggle("Marquee", systemImage: "lasso", isOn: Binding(
+                    get: { tool == .marquee },
+                    set: { tool = $0 ? .marquee : .brush }))
+                    .toggleStyle(.button)
+                Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
+                    get: { tool == .fill },
+                    set: { tool = $0 ? .fill : .brush }))
+                    .toggleStyle(.button)
+                Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
+                    .popover(isPresented: $showingLayers) {
+                        LayerList(fillColor: brush.color)
+                            .environment(document)
+                            .frame(minWidth: 500, minHeight: 600)
+                            .presentationCompactAdaptation(.popover)
+                    }
+            }
+        } else {
+            ToolbarItem(placement: .automatic) { fitButton }
+        }
+    }
+
+    private var fitButton: some View {
+        Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
+            withAnimation(.snappy) { transform = ViewTransform() }
+        }
     }
 
     private static var fillIcon: String {
@@ -243,6 +265,7 @@ struct CanvasView: View {
                                y: p.y * stack.size.height / viewSize.height)
             },
             onBegin: { sample in
+                guard document.readOnly == nil else { return }
                 if let session = transforming {
                     // touches outside the box do nothing
                     transforming?.drag = session.surface.floating.flatMap { floating in
@@ -358,10 +381,15 @@ struct CanvasView: View {
         document.selectionArea = area
     }
 
-    private func load() {
+    private func load() async {
+        let url = url
         do {
-            let stack = try LayerStack(KraArchive(url: url))
-            document = Document(stack: stack, selection: stack.layers.selectedID)
+            let decoded = try await ops.run("Opening…") {
+                try await Task.detached { try LayerStack.decode(url) }.value
+            }
+            let stack = LayerStack(decoded)
+            document = Document(stack: stack, selection: stack.layers.selectedID,
+                                readOnly: decoded.document.unwritableColorSpace)
         } catch {
             message = "Couldn't open: \(error)"
         }

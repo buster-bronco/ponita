@@ -2,7 +2,7 @@ import AEXML
 import Foundation
 
 /// The image described by maindoc.xml.
-public struct KraDocument {
+public struct KraDocument: Sendable {
     /// Folder in the archive holding the layer data.
     public let name: String
     public let width: Int
