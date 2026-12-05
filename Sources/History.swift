@@ -71,7 +71,7 @@ struct LayerTreeEdit: Command {
         cost = oldIDs.symmetricDifference(newIDs).reduce(0) { total, id in
             let stack = oldIDs.contains(id) ? old : new
             let held = stack.frames[id].map { Array($0.values) } ?? stack.surfaces[id].map { [$0] } ?? []
-            return total + held.reduce(0) { $0 + Int($1.size.width * $1.size.height) * 4 }
+            return total + held.reduce(0) { $0 + $1.byteCount }
         }
     }
 

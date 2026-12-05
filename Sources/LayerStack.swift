@@ -5,6 +5,8 @@ import KraKit
 @MainActor
 struct LayerStack {
     let size: CGSize
+    /// how new layers and keyframes store pixels, following the image's colorspace
+    let format: SurfaceFormat
     var layers: [Layer]
     /// nil until a timeline is started
     var animation: KraKit.Animation?
@@ -44,6 +46,11 @@ struct LayerStack {
         load(doc.layers)
 
         self.size = CGSize(width: doc.width, height: doc.height)
+        self.format = PixelFormat(colorSpace: doc.colorSpace).flatMap { pixels in
+            kra.colorSpace(of: doc).map {
+                SurfaceFormat(bitsPerComponent: pixels.bitsPerComponent, isFloat: pixels.isFloat, space: $0)
+            }
+        } ?? .standard
         self.layers = doc.layers
         self.animation = doc.animation ?? (frames.isEmpty ? nil : .kritaDefault)
         self.surfaces = surfaces
@@ -71,7 +78,7 @@ struct LayerStack {
         var keyframes = layer.keyframes ?? []
         if keyframes.isEmpty {
             keyframes = [Layer.Keyframe(time: 0, frame: layer.filename, x: layer.x, y: layer.y)]
-            entries[layer.filename] = surfaces[id] ?? PaintSurface(size: size)
+            entries[layer.filename] = surfaces[id] ?? PaintSurface(size: size, format: format)
         }
         if let key = keyframes.first(where: { $0.time == time }), let surface = entries[key.frame] {
             layer.keyframes = keyframes
@@ -84,8 +91,8 @@ struct LayerStack {
         let next = (entries.keys.compactMap { $0.hasPrefix(prefix) ? Int($0.dropFirst(prefix.count)) : nil }.max() ?? 0) + 1
         let name = prefix + String(next)
         let shown = keyframes.active(at: time).flatMap { entries[$0.frame] }
-        guard let surface = copying ? shown.map({ PaintSurface(image: $0.snapshot) }) ?? PaintSurface(size: size)
-                                    : PaintSurface(size: size) else { return nil }
+        guard let surface = copying ? shown.map({ PaintSurface(image: $0.snapshot) }) ?? PaintSurface(size: size, format: format)
+                                    : PaintSurface(size: size, format: format) else { return nil }
         keyframes.append(Layer.Keyframe(time: time, frame: name, x: layer.x, y: layer.y))
         keyframes.sort { $0.time < $1.time }
         layer.keyframes = keyframes
@@ -124,7 +131,7 @@ struct LayerStack {
         var layer = Layer(kind: kind, name: layers.nextName(for: kind), filename: layers.nextFilename)
         layer.generator = generator
         if kind == .paint {
-            surfaces[layer.id] = PaintSurface(size: size)
+            surfaces[layer.id] = PaintSurface(size: size, format: format)
         }
         let placed = id.map { layers.insert(layer, at: .above($0)) } ?? false
         if !placed { layers.insert(layer, at: 0) }

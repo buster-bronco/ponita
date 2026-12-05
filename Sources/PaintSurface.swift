@@ -9,6 +9,49 @@ struct StrokeSample {
     var pressure: CGFloat
 }
 
+/// how a surface stores pixels
+/// premultiplied RGBA at the depth of the layer it paints
+struct SurfaceFormat {
+    let bitsPerComponent: Int
+    let isFloat: Bool
+    let space: CGColorSpace
+
+    static let standard = SurfaceFormat(bitsPerComponent: 8, isFloat: false,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!)
+
+    var bytesPerPixel: Int { 4 * bitsPerComponent / 8 }
+
+    var bitmapInfo: UInt32 {
+        var info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        if isFloat { info.insert(.floatComponents) }
+        switch bitsPerComponent {
+        case 16: info.insert(.byteOrder16Little)
+        case 32: info.insert(.byteOrder32Little)
+        default: break
+        }
+        return info.rawValue
+    }
+
+    /// gray layers paint in an RGB space with the same curve
+    init(bitsPerComponent: Int, isFloat: Bool, space: CGColorSpace) {
+        self.bitsPerComponent = bitsPerComponent
+        self.isFloat = isFloat
+        self.space = space.model == .rgb ? space
+            : CGColorSpace(name: isFloat ? CGColorSpace.extendedLinearSRGB
+                           : bitsPerComponent > 8 ? CGColorSpace.linearSRGB : CGColorSpace.sRGB)!
+    }
+
+    init(of image: CGImage) {
+        self.init(bitsPerComponent: image.bitsPerComponent, isFloat: image.bitmapInfo.contains(.floatComponents),
+                  space: image.colorSpace ?? Self.standard.space)
+    }
+
+    func context(width: Int, height: Int, data: UnsafeMutableRawPointer? = nil, bytesPerRow: Int = 0) -> CGContext? {
+        CGContext(data: data, width: width, height: height, bitsPerComponent: bitsPerComponent,
+                  bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo)
+    }
+}
+
 /// A rectangle of a surface's pixels, rows top to bottom, in the surface's own format
 struct PixelTile {
     /// whole pixels, top-left origin
@@ -31,6 +74,7 @@ final class PaintSurface {
         var box: TransformBox
     }
 
+    let format: SurfaceFormat
     @ObservationIgnored private let context: CGContext
     @ObservationIgnored private var stroke: Stroke?
 
@@ -53,14 +97,14 @@ final class PaintSurface {
         var untilNextDab: CGFloat
     }
 
-    init?(image: CGImage) {
+    /// paints at the image depth and in its colour space
+    convenience init?(image: CGImage) {
+        self.init(image: image, format: SurfaceFormat(of: image))
+    }
+
+    init?(image: CGImage, format: SurfaceFormat) {
         let width = image.width, height = image.height
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        guard let context = format.context(width: width, height: height) else { return nil }
 
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
         context.draw(image, in: rect)
@@ -69,22 +113,21 @@ final class PaintSurface {
         context.scaleBy(x: 1, y: -1)
 
         guard let snapshot = context.makeImage() else { return nil }
+        self.format = format
         self.context = context
         self.snapshot = snapshot
         self.size = rect.size
     }
 
     /// fully transparent, for a new layer
-    convenience init?(size: CGSize) {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil, width: Int(size.width), height: Int(size.height),
-                bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let image = context.makeImage()
+    convenience init?(size: CGSize, format: SurfaceFormat) {
+        guard let image = format.context(width: Int(size.width), height: Int(size.height))?.makeImage()
         else { return nil }
-        self.init(image: image)
+        self.init(image: image, format: format)
     }
+
+    /// memory the pixels take
+    var byteCount: Int { context.bytesPerRow * context.height }
 
     // MARK: Stroke API
 
@@ -174,11 +217,7 @@ final class PaintSurface {
         guard !rect.isEmpty, let before = tile(from: snapshot, in: rect),
               let cropped = snapshot.cropping(to: rect),
               let clip = area.copy(using: &toLifted),
-              let space = context.colorSpace,
-              let lifted = CGContext(
-                data: nil, width: Int(rect.width), height: Int(rect.height),
-                bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+              let lifted = format.context(width: Int(rect.width), height: Int(rect.height))
         else { return nil }
         lifted.addPath(clip)
         lifted.clip()
@@ -211,17 +250,13 @@ final class PaintSurface {
 
     /// a copy of `image`'s pixels in `rect`, or nil if the rect is empty
     func tile(from image: CGImage, in rect: CGRect) -> PixelTile? {
-        guard !rect.isEmpty, let cropped = image.cropping(to: rect),
-              let space = context.colorSpace
-        else { return nil }
+        guard !rect.isEmpty, let cropped = image.cropping(to: rect) else { return nil }
 
         let width = Int(rect.width), height = Int(rect.height)
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let rowBytes = width * format.bytesPerPixel
+        var bytes = [UInt8](repeating: 0, count: rowBytes * height)
         let copied = bytes.withUnsafeMutableBytes { buffer in
-            guard let tile = CGContext(
-                data: buffer.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            guard let tile = format.context(width: width, height: height, data: buffer.baseAddress, bytesPerRow: rowBytes)
             else { return false }
             // same format, size and colour space, so this is a straight byte copy
             tile.setBlendMode(.copy)
@@ -239,14 +274,15 @@ final class PaintSurface {
         // memory rows run top to bottom, matching the tile's top-left rect
         let surface = data.assumingMemoryBound(to: UInt8.self)
         let x = Int(tile.rect.minX), y = Int(tile.rect.minY)
-        let rowBytes = Int(tile.rect.width) * 4
+        let pixelBytes = format.bytesPerPixel
+        let rowBytes = Int(tile.rect.width) * pixelBytes
         let height = Int(tile.rect.height)
-        let temp = UnsafeMutableRawPointer.allocate(byteCount: rowBytes, alignment: 4)
+        let temp = UnsafeMutableRawPointer.allocate(byteCount: rowBytes, alignment: pixelBytes)
         defer { temp.deallocate() }
         tile.bytes.withUnsafeMutableBytes { tileBytes in
             guard let tileStart = tileBytes.baseAddress else { return }
             for row in 0..<height {
-                let surfaceRow = surface + (y + row) * context.bytesPerRow + x * 4
+                let surfaceRow = surface + (y + row) * context.bytesPerRow + x * pixelBytes
                 let tileRow = tileStart + row * rowBytes
                 temp.copyMemory(from: surfaceRow, byteCount: rowBytes)
                 UnsafeMutableRawPointer(surfaceRow).copyMemory(from: tileRow, byteCount: rowBytes)
