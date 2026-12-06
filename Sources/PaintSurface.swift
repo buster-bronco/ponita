@@ -1,5 +1,6 @@
 import CoreGraphics
 import FillKit
+import KraKit
 import Observation
 
 /// One input point of a stroke, already in image pixel coordinates.
@@ -7,49 +8,6 @@ struct StrokeSample {
     var point: CGPoint
     /// 0…1
     var pressure: CGFloat
-}
-
-/// how a surface stores pixels
-/// premultiplied RGBA at the depth of the layer it paints
-struct SurfaceFormat {
-    let bitsPerComponent: Int
-    let isFloat: Bool
-    let space: CGColorSpace
-
-    static let standard = SurfaceFormat(bitsPerComponent: 8, isFloat: false,
-                                        space: CGColorSpace(name: CGColorSpace.sRGB)!)
-
-    var bytesPerPixel: Int { 4 * bitsPerComponent / 8 }
-
-    var bitmapInfo: UInt32 {
-        var info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-        if isFloat { info.insert(.floatComponents) }
-        switch bitsPerComponent {
-        case 16: info.insert(.byteOrder16Little)
-        case 32: info.insert(.byteOrder32Little)
-        default: break
-        }
-        return info.rawValue
-    }
-
-    /// gray layers paint in an RGB space with the same curve
-    init(bitsPerComponent: Int, isFloat: Bool, space: CGColorSpace) {
-        self.bitsPerComponent = bitsPerComponent
-        self.isFloat = isFloat
-        self.space = space.model == .rgb ? space
-            : CGColorSpace(name: isFloat ? CGColorSpace.extendedLinearSRGB
-                           : bitsPerComponent > 8 ? CGColorSpace.linearSRGB : CGColorSpace.sRGB)!
-    }
-
-    init(of image: CGImage) {
-        self.init(bitsPerComponent: image.bitsPerComponent, isFloat: image.bitmapInfo.contains(.floatComponents),
-                  space: image.colorSpace ?? Self.standard.space)
-    }
-
-    func context(width: Int, height: Int, data: UnsafeMutableRawPointer? = nil, bytesPerRow: Int = 0) -> CGContext? {
-        CGContext(data: data, width: width, height: height, bitsPerComponent: bitsPerComponent,
-                  bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo)
-    }
 }
 
 /// A rectangle of a surface's pixels, rows top to bottom, in the surface's own format
@@ -105,20 +63,16 @@ final class PaintSurface {
     }
 
     init?(image: CGImage, format: SurfaceFormat) {
-        let width = image.width, height = image.height
-        guard let context = format.context(width: width, height: height) else { return nil }
-
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        context.draw(image, in: rect)
+        guard let context = format.load(image) else { return nil }
         // Flip once so every later draw uses top-left image coordinates.
-        context.translateBy(x: 0, y: CGFloat(height))
+        context.translateBy(x: 0, y: CGFloat(image.height))
         context.scaleBy(x: 1, y: -1)
 
         guard let snapshot = context.makeImage() else { return nil }
         self.format = format
         self.context = context
         self.snapshot = snapshot
-        self.size = rect.size
+        self.size = CGSize(width: image.width, height: image.height)
     }
 
     /// fully transparent, for a new layer
