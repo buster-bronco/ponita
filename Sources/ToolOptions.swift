@@ -138,6 +138,10 @@ struct FillBar: View {
         Binding { CGFloat(options.region.grow) } set: { options.region.grow = Int($0.rounded()) }
     }
 
+    private var feather: Binding<CGFloat> {
+        Binding { CGFloat(options.region.feather) } set: { options.region.feather = Int($0.rounded()) }
+    }
+
     private var gap: Binding<CGFloat> {
         Binding { CGFloat(options.lasso.gap) } set: { options.lasso.gap = Int($0.rounded()) }
     }
@@ -232,6 +236,10 @@ struct FillBar: View {
                                 Section("Adjustments") {
                                     SliderRow(title: "Grow", value: grow, range: -40...40,
                                               text: "\(options.region.grow) px")
+                                    SliderRow(title: "Feather", value: feather, range: 0...40,
+                                              text: "\(options.region.feather) px")
+                                    Toggle("Anti-aliasing", isOn: $options.region.antialias)
+                                        .disabled(options.region.feather > 0)
                                 }
                             }
                             .frame(width: 380, height: 420)

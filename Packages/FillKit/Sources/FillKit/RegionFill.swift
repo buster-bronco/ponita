@@ -12,6 +12,10 @@ public struct RegionFill: Codable, Sendable, Equatable {
     public var boundaryColor: UInt32?
     /// -40…40, pixels the filled area grows by; negative shrinks it
     public var grow = 0
+    /// 0…40, pixels the edge of the filled area blurs over
+    public var feather = 0
+    /// softens the edge by one pixel; feather replaces it
+    public var antialias = true
 
     public init() {}
 
@@ -43,9 +47,25 @@ public struct RegionFill: Codable, Sendable, Equatable {
         return connected.intersection(reached.dilated(by: radius + 1).subtracting(behind))
     }
 
-    /// `mask` after the grow option
+    /// `mask` after the grow, feather and anti-aliasing options
     public func adjusted(_ mask: Mask) -> Mask {
-        grow < 0 ? mask.eroded(by: -grow) : mask.dilated(by: grow)
+        var grown = grow < 0 ? mask.eroded(by: -grow) : mask.dilated(by: grow)
+        if feather > 0 {
+            var blurred = grown
+            let side = UInt32(feather * 2 + 1)
+            grown.withBuffer { from in
+                blurred.withBuffer { to in
+                    _ = vImageTentConvolve_Planar8(&from, &to, nil, 0, 0, side, side, 0,
+                                                   vImage_Flags(kvImageEdgeExtend))
+                }
+            }
+            return blurred
+        }
+        guard antialias else { return grown }
+        // half coverage on the pixels around the edge
+        var half = [UInt8](repeating: 0, count: 256)
+        half[255] = 128
+        return grown.union(grown.dilated(by: 1).mapped(half))
     }
 
     /// each pixel's opacity from its difference to `reference`, by Krita's hard and soft selection policies

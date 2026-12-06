@@ -65,6 +65,23 @@ private func ring(x: Int, y: Int) -> Bool {
     #expect(shrunk[10, 10] == 255)
 }
 
+@Test func featherLeavesTheEdgePartlyCovered() {
+    var fill = RegionFill()
+    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
+    fill.feather = 2
+    #expect((1..<255).contains(fill.adjusted(inside)[6, 10]))
+}
+
+@Test func antialiasingAddsASoftPixelAroundTheEdge() {
+    var fill = RegionFill()
+    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
+    let soft = fill.adjusted(inside)
+    #expect((1..<255).contains(soft[5, 10]))
+    #expect(soft[10, 10] == 255)
+    fill.antialias = false
+    #expect(fill.adjusted(inside)[5, 10] == 0)
+}
+
 @Test func similarColorsReachDisjointRegions() {
     let picture = image(paint: ring)
     let mask = RegionFill().mask(in: picture, x: 10, y: 10, contiguous: false)
