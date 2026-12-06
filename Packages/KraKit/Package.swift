@@ -24,7 +24,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KraKitTests",
-            dependencies: ["KraKit", "ZIPFoundation"],
+            dependencies: ["KraKit", "ZIPFoundation", "AEXML"],
             swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
     ]
