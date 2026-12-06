@@ -121,6 +121,19 @@ struct FillBar: View {
         Binding { CGFloat(options.region.gap) } set: { options.region.gap = Int($0.rounded()) }
     }
 
+    private var boundaryColor: Binding<CGColor> {
+        Binding {
+            let bytes = withUnsafeBytes(of: options.boundaryColor.littleEndian) { $0.map { CGFloat($0) / 255 } }
+            return CGColor(srgbRed: bytes[0], green: bytes[1], blue: bytes[2], alpha: 1)
+        } set: { color in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let rgb = color.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+                  rgb.count >= 3 else { return }
+            let bytes = rgb.prefix(3).map { UInt32((min(max($0, 0), 1) * 255).rounded()) }
+            options.boundaryColor = bytes[0] | bytes[1] << 8 | bytes[2] << 16 | 0xFF00_0000
+        }
+    }
+
     private var gap: Binding<CGFloat> {
         Binding { CGFloat(options.lasso.gap) } set: { options.lasso.gap = Int($0.rounded()) }
     }
@@ -203,10 +216,17 @@ struct FillBar: View {
                                 if options.mode == .contiguous {
                                     SliderRow(title: "Close Gap", value: closeGap, range: 0...32,
                                               text: "\(options.region.gap) px")
+                                    Picker("Fill Extent", selection: $options.untilBoundaryColor) {
+                                        Text("Similar Pixels").tag(false)
+                                        Text("Until Boundary Color").tag(true)
+                                    }
+                                    if options.untilBoundaryColor {
+                                        ColorPicker("Boundary Color", selection: boundaryColor, supportsOpacity: false)
+                                    }
                                 }
                                 Toggle("Use Selection as Boundary", isOn: $options.useSelectionAsBoundary)
                             }
-                            .frame(width: 380, height: 220)
+                            .frame(width: 380, height: 320)
                             .presentationCompactAdaptation(.popover)
                         }
                 }

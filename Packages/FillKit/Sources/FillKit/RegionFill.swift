@@ -8,6 +8,8 @@ public struct RegionFill: Codable, Sendable, Equatable {
     public var spread = 100
     /// 0…32, widest gap in an outline a contiguous fill stays behind
     public var gap = 0
+    /// a contiguous fill covers everything up to this colour; nil fills pixels like the clicked one
+    public var boundaryColor: UInt32?
 
     public init() {}
 
@@ -17,7 +19,11 @@ public struct RegionFill: Codable, Sendable, Equatable {
         guard (0..<image.width).contains(x), (0..<image.height).contains(y) else {
             return Mask(width: image.width, height: image.height)
         }
-        var coverage = coverage(of: image, like: image.pixel(x: x, y: y))
+        var coverage = if contiguous, let boundaryColor {
+            coverage(of: image, like: boundaryColor).inverted
+        } else {
+            coverage(of: image, like: image.pixel(x: x, y: y))
+        }
         if let boundary { coverage = coverage.intersection(boundary) }
         guard contiguous else { return coverage }
         let connected = coverage.intersection(flood(coverage, fromX: x, y: y))

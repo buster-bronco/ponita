@@ -40,6 +40,19 @@ private func ring(x: Int, y: Int) -> Bool {
     #expect(fill.mask(in: leaky, x: 10, y: 10, contiguous: true)[1, 1] == 255)
 }
 
+@Test func boundaryColorFillCrossesOtherColorsAndStopsAtIt() {
+    let red: [UInt8] = [255, 0, 0, 255]
+    var picture = image(paint: ring)
+    picture.pixels.replaceSubrange((8 * 20 + 8) * 4..<(8 * 20 + 9) * 4, with: red)
+    var fill = RegionFill()
+    #expect(fill.mask(in: picture, x: 10, y: 10, contiguous: true)[8, 8] == 0)
+    fill.boundaryColor = picture.pixel(x: 5, y: 5)
+    let mask = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
+    #expect(mask[8, 8] == 255)
+    #expect(mask[5, 5] == 0)
+    #expect(mask[1, 1] == 0)
+}
+
 @Test func similarColorsReachDisjointRegions() {
     let picture = image(paint: ring)
     let mask = RegionFill().mask(in: picture, x: 10, y: 10, contiguous: false)

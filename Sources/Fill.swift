@@ -60,6 +60,9 @@ struct FillOptions: Codable, Equatable {
     var labels: Set<Layer.ColorLabel> = [.blue]
     var region = RegionFill()
     var useSelectionAsBoundary = true
+    var untilBoundaryColor = false
+    /// packed like `RGBAImage.pixel`; opaque black
+    var boundaryColor: UInt32 = 0xFF00_0000
     var lasso = LassoFill()
 }
 
@@ -87,8 +90,10 @@ extension Document {
         } else {
             guard let reference = reference(options, target: surface) else { return }
             let boundary = options.useSelectionAsBoundary ? selectionArea.map { Mask($0, size: stack.size) } : nil
-            mask = options.region.mask(in: reference, x: Int(point.x), y: Int(point.y),
-                                       contiguous: options.mode == .contiguous, boundary: boundary)
+            var region = options.region
+            if options.untilBoundaryColor { region.boundaryColor = options.boundaryColor }
+            mask = region.mask(in: reference, x: Int(point.x), y: Int(point.y),
+                               contiguous: options.mode == .contiguous, boundary: boundary)
         }
         let tile = surface.fill(mask, color: color, opacity: opacity,
                                 alphaLocked: stack.alphaLocked(selection), clip: selectionArea)
