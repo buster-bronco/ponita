@@ -229,7 +229,7 @@ private struct KraWriter {
                         space = own
                     } else if let fallbackICC, let fallbackSpace, format.fits(fallbackSpace) {
                         space = fallbackSpace
-                        outputs[iccPath] = Output(data: fallbackICC, compressed: true)
+                        if previous == nil { outputs[iccPath] = Output(data: fallbackICC, compressed: true) }
                     }
                     for entry in Set(entries) {
                         let path = dir + entry
@@ -373,14 +373,23 @@ private struct KraWriter {
         return layer
     }
 
-    /// reorders `list` to `layers` reusing original elements; unparsed ones go last
+    /// reorders `list` to `layers` reusing original elements
+    /// an unparsed one, like a mask, stays after the layer it followed
     private func rebuild(_ list: AEXMLElement, with layers: [Layer], original: [Layer.ID: AEXMLElement],
                          sourceIDs: Set<Layer.ID>, colorSpace: String) {
-        let unread = list.children.filter { el in
-            guard el.name == "layer", let id = Self.uuid(of: el) else { return true }
-            return !sourceIDs.contains(id)
+        let staying = Set(layers.map(\.id))
+        // unparsed elements by the layer before them; nil for those leading the list
+        var unread: [Layer.ID?: [AEXMLElement]] = [:]
+        var before: Layer.ID?
+        for el in list.children {
+            if el.name == "layer", let id = Self.uuid(of: el), sourceIDs.contains(id) {
+                if staying.contains(id) { before = id }
+            } else {
+                unread[before, default: []].append(el)
+            }
         }
         for child in list.children { child.removeFromParent() }
+        for el in unread[nil] ?? [] { list.addChild(el) }
         for layer in layers {
             let el = original[layer.id] ?? AEXMLElement(name: "layer", attributes: Self.newAttributes(layer, colorSpace: colorSpace))
             el.removeFromParent()
@@ -391,8 +400,8 @@ private struct KraWriter {
                 rebuild(children, with: layer.children ?? [], original: original, sourceIDs: sourceIDs,
                         colorSpace: colorSpace)
             }
+            for el in unread[layer.id] ?? [] { list.addChild(el) }
         }
-        for el in unread { list.addChild(el) }
     }
 
     private static func uuid(of el: AEXMLElement) -> Layer.ID? {

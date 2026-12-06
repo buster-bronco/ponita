@@ -260,16 +260,10 @@ struct Baseline {
         // the stored entry in the snapshot's pixel layout
         let loaded: Data
         let loadedRow: Int
-        if [.premultipliedLast, .premultipliedFirst].contains(snapshot.alphaInfo) {
-            // the draw a surface loads with
-            guard let space = snapshot.colorSpace,
-                  let context = CGContext(data: nil, width: width, height: height,
-                                          bitsPerComponent: snapshot.bitsPerComponent,
-                                          bytesPerRow: snapshot.bytesPerRow, space: space,
-                                          bitmapInfo: snapshot.bitmapInfo.rawValue),
-                  let data = context.data
+        let surface = SurfaceFormat(of: snapshot)
+        if snapshot.bitmapInfo.rawValue == surface.bitmapInfo, snapshot.bitsPerPixel == 8 * surface.bytesPerPixel {
+            guard let context = surface.load(stored, bytesPerRow: snapshot.bytesPerRow), let data = context.data
             else { return nil }
-            context.draw(stored, in: CGRect(x: 0, y: 0, width: width, height: height))
             loaded = Data(bytes: data, count: context.bytesPerRow * height)
             loadedRow = context.bytesPerRow
         } else {
