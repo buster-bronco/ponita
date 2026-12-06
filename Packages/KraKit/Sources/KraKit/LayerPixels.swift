@@ -33,16 +33,15 @@ extension KraArchive {
         try pixels.withUnsafeMutableBufferPointer { out in
             try tiles.forEachTile { originX, originY, tile in
                 let left = originX + offsetX, top = originY + offsetY
-                let cols = max(0, min(tiles.tileWidth, width - left) - max(0, -left))
-                guard cols > 0 else { return }
-                let firstCol = max(0, -left)
-                for row in 0..<tiles.tileHeight {
-                    let y = top + row
-                    guard y >= 0, y < height else { continue }
-                    let src = (row * tiles.tileWidth + firstCol) * pixelSize
-                    let dst = (y * width + left + firstCol) * pixelSize
+                // the tile's columns and rows that land on the canvas
+                let cols = (0 ..< tiles.tileWidth).clamped(to: -left ..< width - left)
+                let rows = (0 ..< tiles.tileHeight).clamped(to: -top ..< height - top)
+                guard !cols.isEmpty else { return }
+                for row in rows {
+                    let src = (row * tiles.tileWidth + cols.lowerBound) * pixelSize
+                    let dst = ((top + row) * width + left + cols.lowerBound) * pixelSize
                     UnsafeMutableRawPointer(out.baseAddress! + dst)
-                        .copyMemory(from: tile.baseAddress! + src, byteCount: cols * pixelSize)
+                        .copyMemory(from: tile.baseAddress! + src, byteCount: cols.count * pixelSize)
                 }
             }
             var buffer = vImage_Buffer(data: out.baseAddress, height: vImagePixelCount(height),
@@ -133,12 +132,20 @@ enum TileFormat {
 }
 
 struct TiledData {
+    struct Tile {
+        /// top-left in layer coordinates
+        let x: Int
+        let y: Int
+        /// flag byte and payload
+        let bytes: Range<Int>
+    }
+
     let tileWidth: Int
     let tileHeight: Int
     let pixelSize: Int
+    /// in file order
+    let tiles: [Tile]
     private let data: [UInt8]
-    private let tileCount: Int
-    private let bodyStart: Int
 
     init(_ data: Data, pixelSize expected: Int) throws {
         self.data = [UInt8](data)
@@ -162,8 +169,56 @@ struct TiledData {
         self.tileWidth = tileWidth
         self.tileHeight = tileHeight
         self.pixelSize = pixelSize
-        self.tileCount = count
-        self.bodyStart = cursor
+
+        var tiles: [Tile] = []
+        for _ in 0..<count {
+            guard let line = Self.line(in: self.data, from: &cursor) else {
+                throw KraArchive.PixelError.malformed("tile header")
+            }
+            let fields = line.split(separator: ",")
+            guard fields.count == 4, fields[2] == "LZF",
+                  let x = Int(fields[0]), let y = Int(fields[1]), let size = Int(fields[3]),
+                  size >= 1, cursor + size <= self.data.count
+            else { throw KraArchive.PixelError.malformed("tile header \(line)") }
+            tiles.append(Tile(x: x, y: y, bytes: cursor ..< cursor + size))
+            cursor += size
+        }
+        self.tiles = tiles
+    }
+
+    /// `tile` as the file holds it: header line, flag and payload
+    func stored(_ tile: Tile) -> Data {
+        var out = Data("\(tile.x),\(tile.y),LZF,\(tile.bytes.count)\n".utf8)
+        out.append(contentsOf: data[tile.bytes])
+        return out
+    }
+
+    /// `tile`'s interleaved pixels into `pixels`; both buffers hold one tile
+    func decode(_ tile: Tile, into pixels: inout [UInt8], planar: inout [UInt8]) throws {
+        let tileBytes = tileWidth * tileHeight * pixelSize
+        let payload = tile.bytes.dropFirst()
+        if data[tile.bytes.lowerBound] == TileFormat.Flag.lzf.rawValue {
+            let written = payload.isEmpty ? 0 : data.withUnsafeBytes { input in
+                planar.withUnsafeMutableBytes { output in
+                    lzf_decompress(input.baseAddress! + payload.lowerBound, UInt32(payload.count),
+                                   output.baseAddress, UInt32(output.count))
+                }
+            }
+            guard written == tileBytes else {
+                throw KraArchive.PixelError.malformed("tile \(tile.x),\(tile.y) decompressed to \(written) bytes")
+            }
+            planar.withUnsafeMutableBytes { src in
+                pixels.withUnsafeMutableBytes { dst in
+                    TileFormat.interleave(src.baseAddress!, into: dst.baseAddress!, rowBytes: tileWidth * pixelSize,
+                                          pixelSize: pixelSize, width: tileWidth, height: tileHeight)
+                }
+            }
+        } else {
+            guard payload.count == tileBytes else {
+                throw KraArchive.PixelError.malformed("raw tile \(tile.x),\(tile.y) is \(payload.count) bytes")
+            }
+            pixels.replaceSubrange(0..<tileBytes, with: data[payload])
+        }
     }
 
     /// calls `body` with each tile's top-left in layer coordinates and its interleaved pixels
@@ -171,46 +226,9 @@ struct TiledData {
         let tileBytes = tileWidth * tileHeight * pixelSize
         var planar = [UInt8](repeating: 0, count: tileBytes)
         var pixels = [UInt8](repeating: 0, count: tileBytes)
-        var cursor = bodyStart
-
-        for _ in 0..<tileCount {
-            guard let line = Self.line(in: data, from: &cursor) else {
-                throw KraArchive.PixelError.malformed("tile header")
-            }
-            let fields = line.split(separator: ",")
-            guard fields.count == 4, fields[2] == "LZF",
-                  let x = Int(fields[0]), let y = Int(fields[1]), let size = Int(fields[3]),
-                  size >= 1, cursor + size <= data.count
-            else { throw KraArchive.PixelError.malformed("tile header \(line)") }
-
-            let flag = data[cursor]
-            let payload = cursor + 1 ..< cursor + size
-            cursor += size
-
-            if flag == TileFormat.Flag.lzf.rawValue {
-                let written = payload.isEmpty ? 0 : data.withUnsafeBytes { input in
-                    planar.withUnsafeMutableBytes { output in
-                        lzf_decompress(input.baseAddress! + payload.lowerBound, UInt32(payload.count),
-                                       output.baseAddress, UInt32(output.count))
-                    }
-                }
-                guard written == tileBytes else {
-                    throw KraArchive.PixelError.malformed("tile \(x),\(y) decompressed to \(written) bytes")
-                }
-                planar.withUnsafeMutableBytes { src in
-                    pixels.withUnsafeMutableBytes { dst in
-                        TileFormat.interleave(src.baseAddress!, into: dst.baseAddress!, rowBytes: tileWidth * pixelSize,
-                                              pixelSize: pixelSize, width: tileWidth, height: tileHeight)
-                    }
-                }
-            } else {
-                guard payload.count == tileBytes else {
-                    throw KraArchive.PixelError.malformed("raw tile \(x),\(y) is \(payload.count) bytes")
-                }
-                pixels.replaceSubrange(0..<tileBytes, with: data[payload])
-            }
-
-            try pixels.withUnsafeBufferPointer { try body(x, y, $0) }
+        for tile in tiles {
+            try decode(tile, into: &pixels, planar: &planar)
+            try pixels.withUnsafeBufferPointer { try body(tile.x, tile.y, $0) }
         }
     }
 
@@ -221,47 +239,159 @@ struct TiledData {
     }
 }
 
-/// tiled layer entry in `format` and `space`, unpremultiplied, transparent tiles skipped
-func tiledData(of image: CGImage, in space: CGColorSpace, format: PixelFormat) -> Data? {
+/// the stored entry a rewritten one is merged with, so unchanged pixels keep their stored bytes
+struct Baseline {
+    let tiles: TiledData
+    /// the stored entry's layer offset
+    let x: Int
+    let y: Int
+    /// one stored pixel, filling the entry outside its tiles
+    let defaultPixel: [UInt8]
+    /// per canvas pixel, rows top to bottom: 1 where the snapshot differs from the stored entry as it loads
+    let changed: [UInt8]
+
+    /// nil when `stored` can't be drawn in `snapshot`'s layout
+    init?(tiles: TiledData, x: Int, y: Int, defaultPixel: [UInt8], stored: CGImage, like snapshot: CGImage) {
+        let width = snapshot.width, height = snapshot.height
+        guard stored.width == width, stored.height == height, tiles.tileWidth == TileFormat.side,
+              tiles.tileHeight == TileFormat.side
+        else { return nil }
+
+        // the stored entry in the snapshot's pixel layout
+        let loaded: Data
+        let loadedRow: Int
+        if [.premultipliedLast, .premultipliedFirst].contains(snapshot.alphaInfo) {
+            // the draw a surface loads with
+            guard let space = snapshot.colorSpace,
+                  let context = CGContext(data: nil, width: width, height: height,
+                                          bitsPerComponent: snapshot.bitsPerComponent,
+                                          bytesPerRow: snapshot.bytesPerRow, space: space,
+                                          bitmapInfo: snapshot.bitmapInfo.rawValue),
+                  let data = context.data
+            else { return nil }
+            context.draw(stored, in: CGRect(x: 0, y: 0, width: width, height: height))
+            loaded = Data(bytes: data, count: context.bytesPerRow * height)
+            loadedRow = context.bytesPerRow
+        } else {
+            guard let format = vImage_CGImageFormat(cgImage: snapshot),
+                  let buffer = try? vImage_Buffer(cgImage: stored, format: format)
+            else { return nil }
+            defer { buffer.free() }
+            loaded = Data(bytes: buffer.data, count: buffer.rowBytes * height)
+            loadedRow = buffer.rowBytes
+        }
+
+        let pixel = snapshot.bitsPerPixel / 8, shownRow = snapshot.bytesPerRow
+        guard let shown = snapshot.dataProvider?.data as Data?,
+              shown.count >= shownRow * (height - 1) + width * pixel,
+              loaded.count >= loadedRow * (height - 1) + width * pixel
+        else { return nil }
+        var changed = [UInt8](repeating: 0, count: width * height)
+        shown.withUnsafeBytes { a in
+            loaded.withUnsafeBytes { b in
+                for y in 0..<height {
+                    let now = a.baseAddress! + y * shownRow, before = b.baseAddress! + y * loadedRow
+                    guard memcmp(now, before, width * pixel) != 0 else { continue }
+                    for x in 0..<width where memcmp(now + x * pixel, before + x * pixel, pixel) != 0 {
+                        changed[y * width + x] = 1
+                    }
+                }
+            }
+        }
+
+        self.tiles = tiles
+        self.x = x
+        self.y = y
+        self.defaultPixel = defaultPixel
+        self.changed = changed
+    }
+}
+
+/// tiled layer entry in `format` and `space`, unpremultiplied
+/// with a `baseline`, only its changed pixels are taken from the image: the rest keep their stored bytes,
+/// and so does everything outside the canvas
+func tiledData(of image: CGImage, in space: CGColorSpace, format: PixelFormat, baseline: Baseline? = nil) -> Data? {
     guard let cgFormat = format.imageFormat(in: space),
           var source = try? vImage_Buffer(cgImage: image, format: cgFormat)
     else { return nil }
     defer { source.free() }
     format.swapRedBlue(&source)
 
+    let width = image.width, height = image.height
     let pixelSize = format.pixelSize
     let side = TileFormat.side, tileBytes = side * side * pixelSize
+    let offsetX = baseline?.x ?? 0, offsetY = baseline?.y ?? 0
+    let fill = baseline?.defaultPixel ?? [UInt8](repeating: 0, count: pixelSize)
+    let blank = [UInt8]((0 ..< side * side).flatMap { _ in fill })
+    // stored tiles in file order, then the rest of the grid under the canvas
+    var cells: [(x: Int, y: Int, stored: TiledData.Tile?)] = (baseline?.tiles.tiles ?? []).map { ($0.x, $0.y, $0) }
+    let stored = Set(cells.map { [$0.x, $0.y] })
+    func gridStart(_ v: Int) -> Int { Int((Double(v) / Double(side)).rounded(.down)) * side }
+    for y in stride(from: gridStart(-offsetY), to: height - offsetY, by: side) {
+        for x in stride(from: gridStart(-offsetX), to: width - offsetX, by: side) where !stored.contains([x, y]) {
+            cells.append((x, y, nil))
+        }
+    }
+
     var planar = [UInt8](repeating: 0, count: tileBytes)
     var tile = [UInt8](repeating: 0, count: tileBytes)
     var packed = [UInt8](repeating: 0, count: tileBytes - 1)
     var body = Data()
     var tiles = 0
-    for top in stride(from: 0, to: image.height, by: side) {
-        for left in stride(from: 0, to: image.width, by: side) {
-            let cols = min(side, image.width - left), rows = min(side, image.height - top)
-            planar.withUnsafeMutableBytes { out in
-                out.initializeMemory(as: UInt8.self, repeating: 0)
-                TileFormat.split(source.data + top * source.rowBytes + left * pixelSize, rowBytes: source.rowBytes,
-                                 into: out.baseAddress!, pixelSize: pixelSize, width: cols, height: rows)
+    for cell in cells {
+        let left = cell.x + offsetX, top = cell.y + offsetY
+        // the tile's columns and rows that land on the canvas
+        let cols = (0 ..< side).clamped(to: -left ..< width - left)
+        let rows = (0 ..< side).clamped(to: -top ..< height - top)
+        // every pixel of an entry with nothing stored is new
+        let touched = rows.contains { row in
+            guard let mask = baseline?.changed else { return true }
+            return mask.withUnsafeBytes {
+                memchr($0.baseAddress! + (top + row) * width + left + cols.lowerBound, 1, cols.count) != nil
             }
-            if planar.allSatisfy({ $0 == 0 }) { continue }
+        }
+        guard touched else {
+            if let kept = cell.stored, let baseline {
+                body.append(baseline.tiles.stored(kept))
+                tiles += 1
+            }
+            continue
+        }
 
-            let written = Int(lzf_compress(planar, UInt32(tileBytes), &packed, UInt32(packed.count)))
-            let flag: TileFormat.Flag = written > 0 ? .lzf : .raw
-            if flag == .raw {
-                planar.withUnsafeMutableBytes { src in
-                    tile.withUnsafeMutableBytes { dst in
-                        TileFormat.interleave(src.baseAddress!, into: dst.baseAddress!, rowBytes: side * pixelSize,
-                                              pixelSize: pixelSize, width: side, height: side)
-                    }
+        if let kept = cell.stored, let baseline {
+            guard (try? baseline.tiles.decode(kept, into: &tile, planar: &planar)) != nil else { return nil }
+        } else {
+            tile = blank
+        }
+        tile.withUnsafeMutableBytes { out in
+            for row in rows {
+                let from = source.data + (top + row) * source.rowBytes + left * pixelSize
+                let to = out.baseAddress! + row * side * pixelSize
+                guard let mask = baseline?.changed else {
+                    (to + cols.lowerBound * pixelSize)
+                        .copyMemory(from: from + cols.lowerBound * pixelSize, byteCount: cols.count * pixelSize)
+                    continue
+                }
+                for col in cols where mask[(top + row) * width + left + col] != 0 {
+                    (to + col * pixelSize).copyMemory(from: from + col * pixelSize, byteCount: pixelSize)
                 }
             }
-            let payload = flag == .lzf ? packed[..<written] : tile[...]
-            body.append(contentsOf: Array("\(left),\(top),LZF,\(payload.count + 1)\n".utf8))
-            body.append(flag.rawValue)
-            body.append(contentsOf: payload)
-            tiles += 1
         }
+        if cell.stored == nil, tile == blank { continue }
+
+        tile.withUnsafeBytes { src in
+            planar.withUnsafeMutableBytes { out in
+                TileFormat.split(src.baseAddress!, rowBytes: side * pixelSize, into: out.baseAddress!,
+                                 pixelSize: pixelSize, width: side, height: side)
+            }
+        }
+        let written = Int(lzf_compress(planar, UInt32(tileBytes), &packed, UInt32(packed.count)))
+        let flag: TileFormat.Flag = written > 0 ? .lzf : .raw
+        let payload = flag == .lzf ? packed[..<written] : tile[...]
+        body.append(contentsOf: Array("\(cell.x),\(cell.y),LZF,\(payload.count + 1)\n".utf8))
+        body.append(flag.rawValue)
+        body.append(contentsOf: payload)
+        tiles += 1
     }
     var data = TileFormat.header(tiles: tiles, pixelSize: pixelSize)
     data.append(body)

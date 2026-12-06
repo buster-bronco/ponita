@@ -96,6 +96,94 @@ func rewrittenLayersKeepTheirPixelsAndDepth(_ depth: String) throws {
     #expect(try images(in: second) == images(in: source))
 }
 
+/// a decoded image as the app holds it while editing: premultiplied RGBA at the same depth
+private func surface(of image: CGImage) -> CGContext? {
+    let bits = image.bitsPerComponent, float = image.bitmapInfo.contains(.floatComponents)
+    var info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+    if float { info.insert(.floatComponents) }
+    if bits == 16 { info.insert(.byteOrder16Little) } else if bits == 32 { info.insert(.byteOrder32Little) }
+    let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        ?? CGColorSpace(name: float ? CGColorSpace.extendedLinearSRGB : bits > 8 ? CGColorSpace.linearSRGB : CGColorSpace.sRGB)!
+    let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: bits,
+                            bytesPerRow: 0, space: space, bitmapInfo: info.rawValue)
+    context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return context
+}
+
+/// the layer's pixels in a window one tile wider than the canvas on every side
+private func wideImage(of layer: Layer, in doc: KraDocument, kra: KraArchive) throws -> CGImage {
+    let margin = TileFormat.side
+    var moved = layer
+    moved.x += margin
+    moved.y += margin
+    let wide = KraDocument(name: doc.name, width: doc.width + 2 * margin, height: doc.height + 2 * margin,
+                           colorSpace: doc.colorSpace, resolution: doc.resolution, layers: doc.layers,
+                           animation: doc.animation)
+    return try kra.image(of: moved, in: wide)
+}
+
+// calas holds tiles that lie wholly outside the canvas
+@Test(arguments: depths.map { "depth-" + $0 } + ["calas"])
+func unchangedSurfacesSaveTheSameEntries(_ name: String) throws {
+    let source = fixture(name)
+    let kra = try KraArchive(url: source)
+    let doc = try kra.document()
+    let paint = doc.layers.flattened.filter { $0.kind == .paint }
+    let pixels = try Dictionary(uniqueKeysWithValues: paint.map {
+        ($0.filename, try #require(surface(of: try kra.image(of: $0, in: doc))?.makeImage()))
+    })
+
+    let url = try save(doc, pixels: pixels, from: source)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let saved = try KraArchive(url: url)
+    let dir = "\(doc.name)/layers/"
+    for layer in paint {
+        for entry in [layer.filename, layer.filename + ".defaultpixel"] {
+            #expect(try saved.data(at: dir + entry) == kra.data(at: dir + entry))
+        }
+    }
+    #expect(try saved.document().layers.flattened.map { [$0.x, $0.y] } == doc.layers.flattened.map { [$0.x, $0.y] })
+}
+
+@Test(arguments: depths)
+func editsChangeOnlyTheirOwnPixels(_ depth: String) throws {
+    let source = fixture("depth-" + depth)
+    let kra = try KraArchive(url: source)
+    let doc = try kra.document()
+    let layer = try #require(doc.layers.first { $0.x != 0 || $0.y != 0 })
+    let surface = try #require(surface(of: try kra.image(of: layer, in: doc)))
+    let block = CGRect(x: doc.width / 4, y: doc.height / 4, width: doc.width / 2, height: doc.height / 2)
+    surface.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    surface.fill(block)
+
+    let url = try save(doc, pixels: [layer.filename: try #require(surface.makeImage())], from: source)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let saved = try KraArchive(url: url)
+    let savedDoc = try saved.document()
+    let savedLayer = try #require(savedDoc.layers.first { $0.id == layer.id })
+    let before = try #require(bytes(try wideImage(of: layer, in: doc, kra: kra)))
+    let after = try #require(bytes(try wideImage(of: savedLayer, in: savedDoc, kra: saved)))
+
+    let margin = TileFormat.side
+    let width = doc.width + 2 * margin, height = doc.height + 2 * margin
+    let pixel = before.count / (width * height)
+    // the block's rows counted from the top
+    let rows = margin + doc.height - Int(block.maxY) ..< margin + doc.height - Int(block.minY)
+    let cols = margin + Int(block.minX) ..< margin + Int(block.maxX)
+    var strayed = 0, painted = 0
+    for y in 0..<height {
+        for x in 0..<width {
+            let at = (y * width + x) * pixel
+            guard before[at ..< at + pixel] != after[at ..< at + pixel] else { continue }
+            if rows.contains(y), cols.contains(x) { painted += 1 } else { strayed += 1 }
+        }
+    }
+    #expect(painted > 0)
+    #expect(strayed == 0)
+}
+
 @Test func newLayersTakeTheImageColorSpace() throws {
     let source = fixture("depth-rgba-u16")
     let kra = try KraArchive(url: source)

@@ -162,7 +162,7 @@ private struct KraWriter {
         var droppedOwners: Set<String> = []
         var droppedFiles: Set<String> = []
 
-        let layers = save.layers.map { placed($0, source: sourceLayers) }
+        let layers = save.layers.map { placed($0, source: sourceLayers, entries: sourcePaths, dir: dir) }
         let modelIDs = Set(layers.flattened.map(\.id))
 
         let layerList = image.children.first { $0.name == "layers" } ?? image.addChild(name: "layers")
@@ -234,8 +234,24 @@ private struct KraWriter {
                     for entry in Set(entries) {
                         let path = dir + entry
                         let tiles: Data?
+                        var baseline: Baseline?
                         if let pixels = save.pixels[entry] {
-                            tiles = tiledData(of: pixels, in: space, format: format)
+                            let keyframe = previous?.keyframes?.first { $0.frame == entry }
+                            if let source, let sourceDoc, let previous, sourcePaths.contains(path),
+                               keyframe != nil || entry == previous.filename {
+                                let fill = (try? source.data(at: path + ".defaultpixel")).map { [UInt8]($0) }
+                                baseline = Baseline(
+                                    tiles: try TiledData(try source.data(at: path), pixelSize: format.pixelSize),
+                                    x: keyframe?.x ?? previous.x, y: keyframe?.y ?? previous.y,
+                                    defaultPixel: fill.flatMap { $0.count == format.pixelSize ? $0 : nil }
+                                        ?? [UInt8](repeating: 0, count: format.pixelSize),
+                                    stored: try source.image(of: previous, in: sourceDoc, keyframe: keyframe),
+                                    like: pixels)
+                                guard baseline != nil else {
+                                    throw KraArchive.PixelError.malformed("couldn't compare \(entry) with its stored pixels")
+                                }
+                            }
+                            tiles = tiledData(of: pixels, in: space, format: format, baseline: baseline)
                         } else if !sourceHas(path) {
                             tiles = TileFormat.header(tiles: 0, pixelSize: format.pixelSize)
                         } else {
@@ -243,8 +259,10 @@ private struct KraWriter {
                         }
                         guard let tiles else { throw KraArchive.PixelError.malformed("couldn't encode \(entry)") }
                         outputs[path] = Output(data: tiles, compressed: false)
-                        outputs[path + ".defaultpixel"] = Output(data: defaultPixels[entry] ?? Data(count: format.pixelSize),
-                                                                 compressed: true)
+                        if baseline == nil {
+                            outputs[path + ".defaultpixel"] = Output(data: defaultPixels[entry] ?? Data(count: format.pixelSize),
+                                                                     compressed: true)
+                        }
                     }
                 }
 
@@ -332,13 +350,13 @@ private struct KraWriter {
 
     // MARK: layer tree
 
-    /// paint offsets as stored: a rewritten entry sits at the origin, a copied one keeps the source's offset
-    private func placed(_ layer: Layer, source: [Layer.ID: Layer]) -> Layer {
+    /// paint offsets as stored: an entry the source holds keeps its offset, a new one sits at the origin
+    private func placed(_ layer: Layer, source: [Layer.ID: Layer], entries: Set<String>, dir: String) -> Layer {
         var layer = layer
         if layer.kind == .paint {
             let previous = source[layer.id]
             func offset(of entry: String, stored: (x: Int, y: Int)?) -> (x: Int, y: Int) {
-                save.pixels[entry] == nil ? stored ?? (0, 0) : (0, 0)
+                save.pixels[entry] == nil || entries.contains(dir + entry) ? stored ?? (0, 0) : (0, 0)
             }
             let own = previous.map { (x: $0.x, y: $0.y) }
             (layer.x, layer.y) = offset(of: layer.filename, stored: own)
@@ -351,7 +369,7 @@ private struct KraWriter {
                 return keyframe
             }
         }
-        layer.children = layer.children?.map { placed($0, source: source) }
+        layer.children = layer.children?.map { placed($0, source: source, entries: entries, dir: dir) }
         return layer
     }
 
