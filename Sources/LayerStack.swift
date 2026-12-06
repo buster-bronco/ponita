@@ -318,9 +318,15 @@ struct LayerContent: View {
     }
 }
 
+extension EnvironmentValues {
+    /// image pixels draw as hard squares, as Krita shows them from 200%
+    @Entry var hardPixels = false
+}
+
 /// Its own view so a stroke only redraws the layer being painted.
 private struct SurfaceImage: View {
     let surface: PaintSurface
+    @Environment(\.hardPixels) private var hardPixels
 
     var body: some View {
         if let floating = surface.floating {
@@ -339,6 +345,7 @@ private struct SurfaceImage: View {
             }
         } else {
             Image(decorative: surface.snapshot, scale: 1)
+                .interpolation(hardPixels ? .none : .medium)
                 .resizable()
         }
     }

@@ -13,6 +13,7 @@ struct CanvasView: View {
     @Environment(CanvasCache.self) private var cache
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
     @State private var document: Document?
     @State private var message = "Loading…"
     @State private var saveFailure: SaveFailure?
@@ -303,14 +304,18 @@ struct CanvasView: View {
 
     private func canvas(_ document: Document) -> some View {
         let stack = document.stack
+        // an image pixel covers two device pixels or more
+        let hardPixels = displayScale >= 2 * pixelsPerPoint
         return ZStack {
             Checkerboard()
             // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
             if let preview = document.preview {
                 Image(decorative: preview, scale: 1)
+                    .interpolation(hardPixels ? .none : .medium)
                     .resizable()
             } else {
                 LayerStackView(layers: stack.layers, stack: stack)
+                    .environment(\.hardPixels, hardPixels)
                     .compositingGroup()
             }
             if let session = transforming {
