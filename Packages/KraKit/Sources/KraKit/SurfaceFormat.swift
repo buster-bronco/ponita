@@ -6,6 +6,8 @@ public struct SurfaceFormat: Sendable {
     public let bitsPerComponent: Int
     public let isFloat: Bool
     public let space: CGColorSpace
+    /// the layer stores gray pixels
+    public let isGray: Bool
 
     public static let standard = SurfaceFormat(bitsPerComponent: 8, isFloat: false,
                                                space: CGColorSpace(name: CGColorSpace.sRGB)!)
@@ -27,6 +29,7 @@ public struct SurfaceFormat: Sendable {
     public init(bitsPerComponent: Int, isFloat: Bool, space: CGColorSpace) {
         self.bitsPerComponent = bitsPerComponent
         self.isFloat = isFloat
+        self.isGray = space.model == .monochrome
         self.space = space.model == .rgb ? space
             : CGColorSpace(name: isFloat ? CGColorSpace.extendedLinearSRGB
                            : bitsPerComponent > 8 ? CGColorSpace.linearSRGB : CGColorSpace.sRGB)!

@@ -355,6 +355,12 @@ final class PaintSurface {
         return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
+    /// `color` as its gray on a gray layer
+    private func stored(_ color: CGColor) -> CGColor {
+        guard format.isGray, let gray = CGColorSpace(name: CGColorSpace.extendedLinearGray) else { return color }
+        return color.converted(to: gray, intent: .defaultIntent, options: nil) ?? color
+    }
+
     private func refresh() {
         revision += 1
         if let image = context.makeImage() { snapshot = image }
