@@ -86,7 +86,6 @@ extension Brush {
             sizeCurve: size,
             opacity: opacityOption?.strength ?? 1,
             opacityCurve: opacityCurve,
-            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))

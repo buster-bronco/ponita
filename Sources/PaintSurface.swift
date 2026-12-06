@@ -40,6 +40,7 @@ final class PaintSurface {
 
     private struct Stroke {
         let brush: Brush
+        let color: CGColor
         let erasing: Bool
         /// Only recolour pixels that are already there, keeping their alpha.
         let alphaLocked: Bool
@@ -87,14 +88,15 @@ final class PaintSurface {
 
     // MARK: Stroke API
 
-    func begin(at sample: StrokeSample, brush: Brush, erasing: Bool, alphaLocked: Bool = false,
+    func begin(at sample: StrokeSample, brush: Brush, color: CGColor, erasing: Bool, alphaLocked: Bool = false,
                clip: CGPath? = nil) {
+        let color = stored(color)
         // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
         guard !(erasing && alphaLocked),
-              let gradient = Self.softGradient(color: brush.color, in: context.colorSpace)
+              let gradient = Self.softGradient(color: color, in: context.colorSpace)
         else { return }
 
-        var stroke = Stroke(brush: brush, erasing: erasing, alphaLocked: alphaLocked,
+        var stroke = Stroke(brush: brush, color: color, erasing: erasing, alphaLocked: alphaLocked,
                             clip: clip, gradient: gradient,
                             overlap: Self.overlap(of: brush), before: snapshot,
                             last: sample, untilNextDab: 0)
@@ -156,7 +158,7 @@ final class PaintSurface {
         }
         context.setBlendMode(alphaLocked ? .sourceAtop : .normal)
         context.setAlpha(opacity)
-        context.setFillColor(color)
+        context.setFillColor(stored(color))
         context.fill(rect)
         refresh()
         return tile(from: before, in: rect)
@@ -309,7 +311,7 @@ final class PaintSurface {
                 endCenter: center, endRadius: radius,
                 options: [])
         case .hard:
-            context.setFillColor(brush.color)
+            context.setFillColor(stroke.color)
             context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius,
                                            width: radius * 2, height: radius * 2))
         }

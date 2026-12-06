@@ -33,6 +33,10 @@ struct CanvasView: View {
     private var brush: Brush { brushes.first { $0.id == brushID } ?? .fallback }
     @State private var showingBrushes = false
     @State private var erasing = false
+    @AppStorage("paintColors") private var storedColors = Data()
+    private var colors: PaintColors {
+        (try? JSONDecoder().decode(PaintColors.self, from: storedColors)) ?? PaintColors()
+    }
     /// The layer the current stroke is painting on; nil while not painting.
     @State private var strokeTarget: PaintSurface?
     /// the keyframe the current stroke made, recorded with its pixels
@@ -274,7 +278,7 @@ struct CanvasView: View {
                     .toggleStyle(.button)
                 Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                     .popover(isPresented: $showingLayers) {
-                        LayerList(fillColor: brush.color)
+                        LayerList(fillColor: colors.foreground.cgColor)
                             .environment(document)
                             .frame(minWidth: 500, minHeight: 600)
                             .presentationCompactAdaptation(.popover)
@@ -353,7 +357,7 @@ struct CanvasView: View {
                     let target = document.strokeTarget()
                     strokeTarget = target?.surface
                     strokeKeyEdit = target?.keyEdit
-                    strokeTarget?.begin(at: sample, brush: brush,
+                    strokeTarget?.begin(at: sample, brush: brush, color: colors.foreground.cgColor,
                                         erasing: erasing || brush.compositeOp == "erase",
                                         alphaLocked: document.stack.alphaLocked(document.selection),
                                         clip: document.selectionArea)
@@ -365,7 +369,7 @@ struct CanvasView: View {
                         lasso = [sample.point]
                     } else {
                         document.fill(at: sample.point, options: fillOptions.wrappedValue,
-                                      color: brush.color, opacity: brush.opacity)
+                                      color: colors.foreground.cgColor, opacity: brush.opacity)
                     }
                 }
             },
@@ -393,7 +397,7 @@ struct CanvasView: View {
                 if !lasso.isEmpty {
                     if tool == .fill {
                         fillMiss = document.lassoFill(lasso, options: fillOptions.wrappedValue,
-                                                      color: brush.color, opacity: brush.opacity)
+                                                      color: colors.foreground.cgColor, opacity: brush.opacity)
                     } else {
                         document.select(selectionMode.apply(lasso, to: document.selectionArea))
                     }

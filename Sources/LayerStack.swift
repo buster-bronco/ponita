@@ -111,7 +111,7 @@ struct LayerStack {
         let next = (entries.keys.compactMap { $0.hasPrefix(prefix) ? Int($0.dropFirst(prefix.count)) : nil }.max() ?? 0) + 1
         let name = prefix + String(next)
         let shown = keyframes.active(at: time).flatMap { entries[$0.frame] }
-        guard let surface = copying ? shown.map({ PaintSurface(image: $0.snapshot) }) ?? PaintSurface(size: size, format: format)
+        guard let surface = copying ? shown.map({ PaintSurface(image: $0.snapshot, format: $0.format) }) ?? PaintSurface(size: size, format: format)
                                     : PaintSurface(size: size, format: format) else { return nil }
         keyframes.append(Layer.Keyframe(time: time, frame: name, x: layer.x, y: layer.y))
         keyframes.sort { $0.time < $1.time }

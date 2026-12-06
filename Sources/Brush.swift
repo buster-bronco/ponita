@@ -62,7 +62,6 @@ struct Brush: Sendable, Identifiable {
     var opacity: CGFloat
     /// Pressure shape of the opacity, 0…1; multiplied by `opacity`.
     var opacityCurve: Curve
-    var color: CGColor
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset
@@ -76,7 +75,6 @@ struct Brush: Sendable, Identifiable {
         edge: .soft,
         sizeCurve: .linear,
         opacity: 1,
-        opacityCurve: .linear,
-        color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        opacityCurve: .linear
     )
 }
