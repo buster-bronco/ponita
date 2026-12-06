@@ -12,6 +12,8 @@ public struct RegionFill: Codable, Sendable, Equatable {
     public var boundaryColor: UInt32?
     /// -40…40, pixels the filled area grows by; negative shrinks it
     public var grow = 0
+    /// growing stops at the darkest, most opaque pixels it meets
+    public var stopsAtDarkest = false
     /// 0…40, pixels the edge of the filled area blurs over
     public var feather = 0
     /// softens the edge by one pixel; feather replaces it
@@ -48,8 +50,45 @@ public struct RegionFill: Codable, Sendable, Equatable {
     }
 
     /// `mask` after the grow, feather and anti-aliasing options
-    public func adjusted(_ mask: Mask) -> Mask {
+    /// `image` is the one the fill compared colours on
+    public func adjusted(_ mask: Mask, in image: RGBAImage) -> Mask {
         var grown = grow < 0 ? mask.eroded(by: -grow) : mask.dilated(by: grow)
+        if stopsAtDarkest, grow > 0 {
+            let width = mask.width, count = mask.values.count
+            var brightness = Mask(width: width, height: mask.height), opacity = brightness
+            image.pixels.withUnsafeBytes { pixels in
+                var source = vImage_Buffer(
+                    data: UnsafeMutableRawPointer(mutating: pixels.baseAddress), height: vImagePixelCount(mask.height),
+                    width: vImagePixelCount(width), rowBytes: width * 4)
+                brightness.withBuffer {
+                    _ = vImageMatrixMultiply_ARGB8888ToPlanar8(&source, &$0, [77, 151, 28, 0], 256, nil, 0,
+                                                               vImage_Flags(kvImageNoFlags))
+                }
+                opacity.withBuffer { _ = vImageExtractChannel_ARGB8888(&source, &$0, 3, vImage_Flags(kvImageNoFlags)) }
+            }
+            var reached = mask.values
+            let neighbours = [(-1, -1), (0, -1), (1, -1), (-1, 0)]
+            // walk down the image taking from the pixels above and to the left, then back up the other way
+            for step in [1, -1] {
+                for k in 0..<count {
+                    let i = step > 0 ? k : count - 1 - k
+                    guard reached[i] == 0, grown.values[i] != 0 else { continue }
+                    for (dx, dy) in neighbours {
+                        let n = i + (dy * width + dx) * step
+                        guard (0..<width).contains(i % width + dx * step), (0..<count).contains(n),
+                              reached[n] != 0 else { continue }
+                        let own = Int(opacity.values[i]), other = Int(opacity.values[n])
+                        // at least as opaque and as dark as the neighbour; brightness is premultiplied
+                        guard own >= other, other == 0
+                                || Int(brightness.values[i]) * other <= Int(brightness.values[n]) * own
+                        else { continue }
+                        reached[i] = 255
+                        break
+                    }
+                }
+            }
+            for i in 0..<count where reached[i] == 0 { grown.values[i] = 0 }
+        }
         if feather > 0 {
             var blurred = grown
             let side = UInt32(feather * 2 + 1)

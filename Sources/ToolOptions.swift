@@ -236,6 +236,8 @@ struct FillBar: View {
                                 Section("Adjustments") {
                                     SliderRow(title: "Grow", value: grow, range: -40...40,
                                               text: "\(options.region.grow) px")
+                                    Toggle("Stop Growing at Darkest Pixels", isOn: $options.region.stopsAtDarkest)
+                                        .disabled(options.region.grow <= 0)
                                     SliderRow(title: "Feather", value: feather, range: 0...40,
                                               text: "\(options.region.feather) px")
                                     Toggle("Anti-aliasing", isOn: $options.region.antialias)

@@ -93,7 +93,8 @@ extension Document {
             var region = options.region
             if options.untilBoundaryColor { region.boundaryColor = options.boundaryColor }
             mask = region.adjusted(region.mask(in: reference, x: Int(point.x), y: Int(point.y),
-                                               contiguous: options.mode == .contiguous, boundary: boundary))
+                                               contiguous: options.mode == .contiguous, boundary: boundary),
+                                   in: reference)
         }
         let tile = surface.fill(mask, color: color, opacity: opacity,
                                 alphaLocked: stack.alphaLocked(selection), clip: selectionArea)

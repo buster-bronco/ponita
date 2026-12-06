@@ -54,32 +54,47 @@ private func ring(x: Int, y: Int) -> Bool {
 }
 
 @Test func growMovesTheEdgeOutAndIn() {
+    let picture = image(paint: ring)
     var fill = RegionFill()
-    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
+    let inside = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
     #expect(inside[5, 10] == 0)
     fill.grow = 2
-    #expect(fill.adjusted(inside)[5, 10] == 255)
+    #expect(fill.adjusted(inside, in: picture)[5, 10] == 255)
     fill.grow = -2
-    let shrunk = fill.adjusted(inside)
+    let shrunk = fill.adjusted(inside, in: picture)
     #expect(shrunk[6, 10] == 0)
     #expect(shrunk[10, 10] == 255)
 }
 
-@Test func featherLeavesTheEdgePartlyCovered() {
+@Test func growStopsAtTheDarkestPixels() {
+    let picture = image(paint: ring)
     var fill = RegionFill()
-    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
+    let inside = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
+    fill.grow = 3
+    #expect(fill.adjusted(inside, in: picture)[3, 10] == 255)
+    fill.stopsAtDarkest = true
+    let stopped = fill.adjusted(inside, in: picture)
+    #expect(stopped[5, 10] == 255)
+    #expect(stopped[3, 10] == 0)
+}
+
+@Test func featherLeavesTheEdgePartlyCovered() {
+    let picture = image(paint: ring)
+    var fill = RegionFill()
+    let inside = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
     fill.feather = 2
-    #expect((1..<255).contains(fill.adjusted(inside)[6, 10]))
+    #expect((1..<255).contains(fill.adjusted(inside, in: picture)[6, 10]))
 }
 
 @Test func antialiasingAddsASoftPixelAroundTheEdge() {
+    let picture = image(paint: ring)
     var fill = RegionFill()
-    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
-    let soft = fill.adjusted(inside)
+    let inside = fill.mask(in: picture, x: 10, y: 10, contiguous: true)
+    let soft = fill.adjusted(inside, in: picture)
     #expect((1..<255).contains(soft[5, 10]))
     #expect(soft[10, 10] == 255)
     fill.antialias = false
-    #expect(fill.adjusted(inside)[5, 10] == 0)
+    #expect(fill.adjusted(inside, in: picture)[5, 10] == 0)
 }
 
 @Test func similarColorsReachDisjointRegions() {
