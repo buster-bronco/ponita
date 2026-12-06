@@ -10,6 +10,8 @@ public struct RegionFill: Codable, Sendable, Equatable {
     public var gap = 0
     /// a contiguous fill covers everything up to this colour; nil fills pixels like the clicked one
     public var boundaryColor: UInt32?
+    /// -40…40, pixels the filled area grows by; negative shrinks it
+    public var grow = 0
 
     public init() {}
 
@@ -39,6 +41,11 @@ public struct RegionFill: Codable, Sendable, Equatable {
         // grow back, staying off the areas behind a closed gap
         let behind = open.subtracting(reached).dilated(by: radius)
         return connected.intersection(reached.dilated(by: radius + 1).subtracting(behind))
+    }
+
+    /// `mask` after the grow option
+    public func adjusted(_ mask: Mask) -> Mask {
+        grow < 0 ? mask.eroded(by: -grow) : mask.dilated(by: grow)
     }
 
     /// each pixel's opacity from its difference to `reference`, by Krita's hard and soft selection policies

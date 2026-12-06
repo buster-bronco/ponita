@@ -92,8 +92,8 @@ extension Document {
             let boundary = options.useSelectionAsBoundary ? selectionArea.map { Mask($0, size: stack.size) } : nil
             var region = options.region
             if options.untilBoundaryColor { region.boundaryColor = options.boundaryColor }
-            mask = region.mask(in: reference, x: Int(point.x), y: Int(point.y),
-                               contiguous: options.mode == .contiguous, boundary: boundary)
+            mask = region.adjusted(region.mask(in: reference, x: Int(point.x), y: Int(point.y),
+                                               contiguous: options.mode == .contiguous, boundary: boundary))
         }
         let tile = surface.fill(mask, color: color, opacity: opacity,
                                 alphaLocked: stack.alphaLocked(selection), clip: selectionArea)

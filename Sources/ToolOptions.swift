@@ -134,6 +134,10 @@ struct FillBar: View {
         }
     }
 
+    private var grow: Binding<CGFloat> {
+        Binding { CGFloat(options.region.grow) } set: { options.region.grow = Int($0.rounded()) }
+    }
+
     private var gap: Binding<CGFloat> {
         Binding { CGFloat(options.lasso.gap) } set: { options.lasso.gap = Int($0.rounded()) }
     }
@@ -225,8 +229,12 @@ struct FillBar: View {
                                     }
                                 }
                                 Toggle("Use Selection as Boundary", isOn: $options.useSelectionAsBoundary)
+                                Section("Adjustments") {
+                                    SliderRow(title: "Grow", value: grow, range: -40...40,
+                                              text: "\(options.region.grow) px")
+                                }
                             }
-                            .frame(width: 380, height: 320)
+                            .frame(width: 380, height: 420)
                             .presentationCompactAdaptation(.popover)
                         }
                 }

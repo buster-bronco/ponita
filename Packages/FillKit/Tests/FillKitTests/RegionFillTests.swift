@@ -53,6 +53,18 @@ private func ring(x: Int, y: Int) -> Bool {
     #expect(mask[1, 1] == 0)
 }
 
+@Test func growMovesTheEdgeOutAndIn() {
+    var fill = RegionFill()
+    let inside = fill.mask(in: image(paint: ring), x: 10, y: 10, contiguous: true)
+    #expect(inside[5, 10] == 0)
+    fill.grow = 2
+    #expect(fill.adjusted(inside)[5, 10] == 255)
+    fill.grow = -2
+    let shrunk = fill.adjusted(inside)
+    #expect(shrunk[6, 10] == 0)
+    #expect(shrunk[10, 10] == 255)
+}
+
 @Test func similarColorsReachDisjointRegions() {
     let picture = image(paint: ring)
     let mask = RegionFill().mask(in: picture, x: 10, y: 10, contiguous: false)
