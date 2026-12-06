@@ -6,6 +6,8 @@ public struct RegionFill: Codable, Sendable, Equatable {
     public var threshold = 8
     /// 0…100 percent of the threshold that fills fully opaque; past it, coverage fades out toward the threshold
     public var spread = 100
+    /// 0…32, widest gap in an outline a contiguous fill stays behind
+    public var gap = 0
 
     public init() {}
 
@@ -18,7 +20,19 @@ public struct RegionFill: Codable, Sendable, Equatable {
         var coverage = coverage(of: image, like: image.pixel(x: x, y: y))
         if let boundary { coverage = coverage.intersection(boundary) }
         guard contiguous else { return coverage }
-        return coverage.intersection(flood(coverage, fromX: x, y: y))
+        let connected = coverage.intersection(flood(coverage, fromX: x, y: y))
+        guard gap > 0 else { return connected }
+        let radius = (gap + 1) / 2
+        // shrink the area so gaps close
+        let open = coverage.mapped((0...255).map { $0 == 0 ? 0 : 255 }).eroded(by: radius)
+        var tap = Mask(width: image.width, height: image.height)
+        tap[x, y] = 255
+        let reached = flood(open, from: connected.intersection(tap.dilated(by: radius + 1)))
+        // too thin to shrink
+        guard reached.values.contains(255) else { return connected }
+        // grow back, staying off the areas behind a closed gap
+        let behind = open.subtracting(reached).dilated(by: radius)
+        return connected.intersection(reached.dilated(by: radius + 1).subtracting(behind))
     }
 
     /// each pixel's opacity from its difference to `reference`, by Krita's hard and soft selection policies

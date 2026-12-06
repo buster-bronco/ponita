@@ -29,6 +29,17 @@ private func ring(x: Int, y: Int) -> Bool {
     #expect(fill.mask(in: picture, x: 10, y: 10, contiguous: true)[1, 1] == 255)
 }
 
+@Test func gapClosesAtItsLimitAndLeaksPastIt() {
+    var fill = RegionFill()
+    fill.gap = 2
+    let closed = image { x, y in ring(x: x, y: y) && !(y == 5 && (9..<9 + fill.gap).contains(x)) }
+    let inside = fill.mask(in: closed, x: 10, y: 10, contiguous: true)
+    #expect(inside[6, 6] == 255)
+    #expect(inside[1, 1] == 0)
+    let leaky = image { x, y in ring(x: x, y: y) && !(y == 5 && (8..<8 + fill.gap + 2).contains(x)) }
+    #expect(fill.mask(in: leaky, x: 10, y: 10, contiguous: true)[1, 1] == 255)
+}
+
 @Test func similarColorsReachDisjointRegions() {
     let picture = image(paint: ring)
     let mask = RegionFill().mask(in: picture, x: 10, y: 10, contiguous: false)

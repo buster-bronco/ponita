@@ -117,6 +117,10 @@ struct FillBar: View {
         Binding { CGFloat(options.region.spread) } set: { options.region.spread = Int($0.rounded()) }
     }
 
+    private var closeGap: Binding<CGFloat> {
+        Binding { CGFloat(options.region.gap) } set: { options.region.gap = Int($0.rounded()) }
+    }
+
     private var gap: Binding<CGFloat> {
         Binding { CGFloat(options.lasso.gap) } set: { options.lasso.gap = Int($0.rounded()) }
     }
@@ -196,9 +200,13 @@ struct FillBar: View {
                             Form {
                                 SliderRow(title: "Spread", value: spread, range: 0...100,
                                           text: "\(options.region.spread)%")
+                                if options.mode == .contiguous {
+                                    SliderRow(title: "Close Gap", value: closeGap, range: 0...32,
+                                              text: "\(options.region.gap) px")
+                                }
                                 Toggle("Use Selection as Boundary", isOn: $options.useSelectionAsBoundary)
                             }
-                            .frame(width: 380, height: 160)
+                            .frame(width: 380, height: 220)
                             .presentationCompactAdaptation(.popover)
                         }
                 }
