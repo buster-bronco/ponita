@@ -1,11 +1,16 @@
 import SwiftUI
 
-/// brush preset picker, with size and opacity sliders for the selected preset
+/// brush preset picker, with size and opacity sliders for the selected preset and stroke smoothing
 struct BrushList: View {
     @Binding var brushes: [Brush]
     @Binding var selection: Brush.ID
+    /// 0…1, shared by every brush
+    @Binding var smoothing: Double
     /// the brush whose sheet is open
     @State private var inspecting: Brush.ID?
+
+    /// the longest slider title in the dropdown
+    private static let smoothingTitle = "Smoothing"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,9 +44,15 @@ struct BrushList: View {
             }
             if let index = brushes.firstIndex(where: { $0.id == selection }) {
                 Divider()
-                BrushControls(brush: $brushes[index])
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                VStack(spacing: 8) {
+                    BrushControls(brush: $brushes[index], widestTitle: Self.smoothingTitle)
+                    SliderRow(title: Self.smoothingTitle, value: Binding { CGFloat(smoothing) } set: { smoothing = Double($0) },
+                              range: 0...1,
+                              text: smoothing > 0 ? smoothing.formatted(.percent.precision(.fractionLength(0))) : "Off",
+                              widestTitle: Self.smoothingTitle)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
         }
         .tint(.primary)
@@ -51,6 +62,8 @@ struct BrushList: View {
 /// size and opacity of one brush
 struct BrushControls: View {
     @Binding var brush: Brush
+    /// longest title among the rows these line up with
+    var widestTitle: String?
 
     static let sizeRange: ClosedRange<CGFloat> = 1...1000
 
@@ -68,9 +81,10 @@ struct BrushControls: View {
         VStack(spacing: 8) {
             SliderRow(title: "Size", value: logDiameter,
                       range: log(Self.sizeRange.lowerBound)...log(Self.sizeRange.upperBound),
-                      text: "\(Int(brush.diameter.rounded())) px")
+                      text: "\(Int(brush.diameter.rounded())) px", widestTitle: widestTitle)
             SliderRow(title: "Opacity", value: $brush.opacity, range: 0...1,
-                      text: Double(brush.opacity).formatted(.percent.precision(.fractionLength(0))))
+                      text: Double(brush.opacity).formatted(.percent.precision(.fractionLength(0))),
+                      widestTitle: widestTitle)
         }
     }
 }
@@ -80,13 +94,23 @@ struct SliderRow: View {
     @Binding var value: CGFloat
     let range: ClosedRange<CGFloat>
     let text: String
+    /// longest title among the rows this one lines up with
+    var widestTitle: String?
     /// true when a drag starts, false when it ends
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         HStack {
-            Text(title)
-                .frame(width: 64, alignment: .leading)
+            if let widestTitle {
+                // title column as wide as the longest title
+                Text(widestTitle)
+                    .fixedSize()
+                    .hidden()
+                    .overlay(alignment: .leading) { Text(title) }
+            } else {
+                Text(title)
+                    .frame(width: 64, alignment: .leading)
+            }
             Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
                 .accessibilityLabel(title)
                 .accessibilityValue(text)

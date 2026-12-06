@@ -1,3 +1,4 @@
+import BrushKit
 import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
@@ -5,14 +6,19 @@ import UIKit.UIGestureRecognizerSubclass
 /// Tracks one pencil touch, buffering coalesced samples with pressure.
 /// In the Simulator it also accepts mouse/finger touches (pressure 1) so strokes can be tested.
 final class StrokeRecognizer: UIGestureRecognizer {
-    struct RawSample {
-        /// Window coordinates.
-        var location: CGPoint
-        var pressure: CGFloat
-    }
+    /// 0…1, read when a stroke begins
+    var smoothing: CGFloat = 0
 
     private var tracked: UITouch?
-    private var pending: [RawSample] = []
+    /// smoothed, in window coordinates
+    private var pending: [PenSample] = []
+    private var stabilizer = Stabilizer(amount: 0)
+    /// runs while a smoothed stroke is down
+    private var link: CADisplayLink?
+    /// a touch arrived since the last frame
+    private var touched = false
+    /// how far behind the clock touch readings arrive
+    private var latency: TimeInterval = 0
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -25,7 +31,7 @@ final class StrokeRecognizer: UIGestureRecognizer {
     }
 
     /// Samples gathered since the last call.
-    func takeSamples() -> [RawSample] {
+    func takeSamples() -> [PenSample] {
         defer { pending.removeAll(keepingCapacity: true) }
         return pending
     }
@@ -41,6 +47,11 @@ final class StrokeRecognizer: UIGestureRecognizer {
             return
         }
         tracked = touch
+        stabilizer = Stabilizer(amount: smoothing)
+        if smoothing > 0 {
+            link = CADisplayLink(target: self, selector: #selector(frame))
+            link?.add(to: .main, forMode: .common)
+        }
         append(touch, event)
         state = .began
     }
@@ -54,6 +65,7 @@ final class StrokeRecognizer: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
         append(tracked, event)
+        pending += stabilizer.finish()
         state = .ended
     }
 
@@ -66,14 +78,29 @@ final class StrokeRecognizer: UIGestureRecognizer {
         super.reset()
         tracked = nil
         pending.removeAll()
+        link?.invalidate()
+        link = nil
+    }
+
+    /// keeps the smoothed line catching up while the pen rests
+    @objc private func frame() {
+        defer { touched = false }
+        guard tracked != nil, !touched else { return }
+        let caughtUp = stabilizer.advance(to: CACurrentMediaTime() - latency)
+        guard !caughtUp.isEmpty else { return }
+        pending += caughtUp
+        state = .changed
     }
 
     private func append(_ touch: UITouch, _ event: UIEvent) {
         let touches = event.coalescedTouches(for: touch) ?? [touch]
         for t in touches {
             let pressure = t.maximumPossibleForce > 0 ? t.force / t.maximumPossibleForce : 1
-            pending.append(RawSample(location: t.location(in: nil), pressure: min(max(pressure, 0), 1)))
+            pending += stabilizer.feed(PenSample(point: t.location(in: nil), pressure: min(max(pressure, 0), 1),
+                                                 time: t.timestamp))
         }
+        touched = true
+        latency = CACurrentMediaTime() - touch.timestamp
     }
 }
 
@@ -82,6 +109,8 @@ final class StrokeRecognizer: UIGestureRecognizer {
 struct StrokeGesture: UIGestureRecognizerRepresentable {
     /// Maps a point in the attached view's local space to image pixels.
     var toPixels: (CGPoint) -> CGPoint
+    /// 0…1; 0 follows the pen exactly
+    var smoothing: CGFloat = 0
     var onBegin: (StrokeSample) -> Void
     var onExtend: ([StrokeSample]) -> Void
     var onEnd: () -> Void
@@ -90,9 +119,13 @@ struct StrokeGesture: UIGestureRecognizerRepresentable {
         StrokeRecognizer()
     }
 
+    func updateUIGestureRecognizer(_ recognizer: StrokeRecognizer, context: Context) {
+        recognizer.smoothing = smoothing
+    }
+
     func handleUIGestureRecognizerAction(_ recognizer: StrokeRecognizer, context: Context) {
         let samples = recognizer.takeSamples().map {
-            StrokeSample(point: toPixels(context.converter.convert(globalPoint: $0.location, to: .local)),
+            StrokeSample(point: toPixels(context.converter.convert(globalPoint: $0.point, to: .local)),
                          pressure: $0.pressure)
         }
         switch recognizer.state {

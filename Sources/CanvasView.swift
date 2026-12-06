@@ -33,6 +33,8 @@ struct CanvasView: View {
     private var brush: Brush { brushes.first { $0.id == brushID } ?? .fallback }
     @State private var showingBrushes = false
     @State private var erasing = false
+    /// stroke smoothing for every brush, 0…1
+    @AppStorage("brushSmoothing") private var smoothing = 0.0
     @AppStorage("paintColors") private var storedColors = Data()
     private var colors: Binding<PaintColors> {
         Binding {
@@ -275,7 +277,7 @@ struct CanvasView: View {
                     if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
                 }
                     .popover(isPresented: $showingBrushes) {
-                        BrushList(brushes: $brushes, selection: $brushID)
+                        BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
                             .frame(minWidth: 500, minHeight: 400)
                             .presentationCompactAdaptation(.popover)
                     }
@@ -353,6 +355,7 @@ struct CanvasView: View {
                 return CGPoint(x: p.x * stack.size.width / viewSize.width,
                                y: p.y * stack.size.height / viewSize.height)
             },
+            smoothing: tool == .brush && transforming == nil ? smoothing : 0,
             onBegin: { sample in
                 guard document.readOnly == nil else { return }
                 if let session = transforming {

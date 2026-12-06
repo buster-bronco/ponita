@@ -75,6 +75,7 @@ ipad-seed:
 test:
 	cd Packages/KraKit && swift test
 	cd Packages/FillKit && swift test
+	cd Packages/BrushKit && swift test
 
 clean:
 	rm -rf build
