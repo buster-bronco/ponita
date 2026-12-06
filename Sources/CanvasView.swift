@@ -34,9 +34,14 @@ struct CanvasView: View {
     @State private var showingBrushes = false
     @State private var erasing = false
     @AppStorage("paintColors") private var storedColors = Data()
-    private var colors: PaintColors {
-        (try? JSONDecoder().decode(PaintColors.self, from: storedColors)) ?? PaintColors()
+    private var colors: Binding<PaintColors> {
+        Binding {
+            (try? JSONDecoder().decode(PaintColors.self, from: storedColors)) ?? PaintColors()
+        } set: {
+            storedColors = (try? JSONEncoder().encode($0)) ?? Data()
+        }
     }
+    @State private var showingColors = false
     /// The layer the current stroke is painting on; nil while not painting.
     @State private var strokeTarget: PaintSurface?
     /// the keyframe the current stroke made, recorded with its pixels
@@ -186,6 +191,12 @@ struct CanvasView: View {
                 .padding(16)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let document, document.readOnly == nil {
+                ColorPill(colors: colors, showingPicker: $showingColors)
+                    .padding(16)
+            }
+        }
         .navigationTitle(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
         .navigationBarBackButtonHidden()
         .toolbarTitleMenu {
@@ -278,7 +289,7 @@ struct CanvasView: View {
                     .toggleStyle(.button)
                 Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                     .popover(isPresented: $showingLayers) {
-                        LayerList(fillColor: colors.foreground.cgColor)
+                        LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
                             .environment(document)
                             .frame(minWidth: 500, minHeight: 600)
                             .presentationCompactAdaptation(.popover)
@@ -357,7 +368,7 @@ struct CanvasView: View {
                     let target = document.strokeTarget()
                     strokeTarget = target?.surface
                     strokeKeyEdit = target?.keyEdit
-                    strokeTarget?.begin(at: sample, brush: brush, color: colors.foreground.cgColor,
+                    strokeTarget?.begin(at: sample, brush: brush, color: colors.wrappedValue.foreground.cgColor,
                                         erasing: erasing || brush.compositeOp == "erase",
                                         alphaLocked: document.stack.alphaLocked(document.selection),
                                         clip: document.selectionArea)
@@ -369,7 +380,7 @@ struct CanvasView: View {
                         lasso = [sample.point]
                     } else {
                         document.fill(at: sample.point, options: fillOptions.wrappedValue,
-                                      color: colors.foreground.cgColor, opacity: brush.opacity)
+                                      color: colors.wrappedValue.foreground.cgColor, opacity: brush.opacity)
                     }
                 }
             },
@@ -397,7 +408,7 @@ struct CanvasView: View {
                 if !lasso.isEmpty {
                     if tool == .fill {
                         fillMiss = document.lassoFill(lasso, options: fillOptions.wrappedValue,
-                                                      color: colors.foreground.cgColor, opacity: brush.opacity)
+                                                      color: colors.wrappedValue.foreground.cgColor, opacity: brush.opacity)
                     } else {
                         document.select(selectionMode.apply(lasso, to: document.selectionArea))
                     }
@@ -426,6 +437,7 @@ struct CanvasView: View {
             showingLayers = false
             showingTimeline = false
             showingBrushes = false
+            showingColors = false
             if document.hasUnsavedChanges {
                 do {
                     let url = file.url
