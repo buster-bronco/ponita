@@ -272,23 +272,25 @@ struct CanvasView: View {
                     .disabled(!document.canRedo || drawing || transforming != nil || ops.busy != nil)
                     .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
                 fitButton
-                // presets open from the brush once it's the active tool
-                Button("Brush", systemImage: tool == .brush ? "paintbrush.pointed.fill" : "paintbrush.pointed") {
-                    if tool == .brush { showingBrushes.toggle() } else { tool = .brush }
+                Group {
+                    // presets open from the brush once it's the active tool
+                    Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
+                        get: { tool == .brush },
+                        set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
+                        .popover(isPresented: $showingBrushes) {
+                            BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
+                                .frame(minWidth: 500, minHeight: 400)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                    Toggle("Marquee", systemImage: "lasso", isOn: Binding(
+                        get: { tool == .marquee },
+                        set: { tool = $0 ? .marquee : .brush }))
+                    Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
+                        get: { tool == .fill },
+                        set: { tool = $0 ? .fill : .brush }))
                 }
-                    .popover(isPresented: $showingBrushes) {
-                        BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
-                            .frame(minWidth: 500, minHeight: 400)
-                            .presentationCompactAdaptation(.popover)
-                    }
-                Toggle("Marquee", systemImage: "lasso", isOn: Binding(
-                    get: { tool == .marquee },
-                    set: { tool = $0 ? .marquee : .brush }))
-                    .toggleStyle(.button)
-                Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
-                    get: { tool == .fill },
-                    set: { tool = $0 ? .fill : .brush }))
-                    .toggleStyle(.button)
+                .toggleStyle(.button)
+                .tint(.primary)
                 Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                     .popover(isPresented: $showingLayers) {
                         LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
