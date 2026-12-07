@@ -1,3 +1,4 @@
+import BrushKit
 import CoreGraphics
 import Foundation
 
@@ -47,8 +48,6 @@ struct BrushSource: Sendable {
 /// A round brush tip. Eraser mode lets any brush erase with its own shape;
 /// a preset whose `compositeOp` is "erase" always erases.
 struct Brush: Sendable, Identifiable {
-    enum Edge: Sendable { case hard, soft }
-
     /// Preset name; unique among presets, so it doubles as the id.
     let name: String
     var id: String { name }
@@ -56,11 +55,12 @@ struct Brush: Sendable, Identifiable {
     var diameter: CGFloat
     /// Distance between dabs as a fraction of the current diameter.
     var spacing: CGFloat
-    var edge: Edge
+    /// shape of one dab
+    var tip: RoundTip
     var sizeCurve: Curve
-    /// Overall opacity, 0…1, like Krita's preset/toolbar opacity.
+    /// opacity of the whole stroke, 0…1
     var opacity: CGFloat
-    /// Pressure shape of the opacity, 0…1; multiplied by `opacity`.
+    /// opacity of each dab by pressure, 0…1
     var opacityCurve: Curve
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
@@ -72,7 +72,7 @@ struct Brush: Sendable, Identifiable {
         name: "Basic Round",
         diameter: 40,
         spacing: 0.2,
-        edge: .soft,
+        tip: RoundTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
         sizeCurve: .linear,
         opacity: 1,
         opacityCurve: .linear

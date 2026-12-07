@@ -1,3 +1,4 @@
+import BrushKit
 import CoreGraphics
 import FillKit
 import KraKit
@@ -37,22 +38,24 @@ final class PaintSurface {
     @ObservationIgnored private(set) var revision = 0
     @ObservationIgnored private let context: CGContext
     @ObservationIgnored private var stroke: Stroke?
+    /// coverage of the stroke underway, shared by every surface
+    private static var buffer = StrokeBuffer(width: 0, height: 0)
 
     private struct Stroke {
         let brush: Brush
-        let color: CGColor
+        /// red, green and blue in the surface's colour space
+        let color: SIMD3<Float>
+        /// the brush's opacity times the colour's alpha
+        let opacity: Float
         let erasing: Bool
         /// Only recolour pixels that are already there, keeping their alpha.
         let alphaLocked: Bool
         /// dabs only land inside this, like the marquee's selection
         let clip: CGPath?
-        let gradient: CGGradient
-        /// How many dabs' worth of coverage stack up on the stroke's centre line.
-        let overlap: CGFloat
         /// pixels as they were when the stroke began
         let before: CGImage
-        /// bounds of every dab so far
-        var dirty: CGRect = .null
+        /// bounds of the dabs stamped since the surface was last redrawn
+        var pending: CGRect = .null
         var last: StrokeSample
         /// Distance along the path until the next dab is due.
         var untilNextDab: CGFloat
@@ -90,20 +93,27 @@ final class PaintSurface {
 
     func begin(at sample: StrokeSample, brush: Brush, color: CGColor, erasing: Bool, alphaLocked: Bool = false,
                clip: CGPath? = nil) {
-        let color = stored(color)
         // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
         guard !(erasing && alphaLocked),
-              let gradient = Self.softGradient(color: color, in: context.colorSpace)
+              let color = stored(color).converted(to: format.space, intent: .defaultIntent, options: nil),
+              let components = color.components, components.count == 4
         else { return }
 
-        var stroke = Stroke(brush: brush, color: color, erasing: erasing, alphaLocked: alphaLocked,
-                            clip: clip, gradient: gradient,
-                            overlap: Self.overlap(of: brush), before: snapshot,
+        let width = Int(size.width), height = Int(size.height)
+        if Self.buffer.width == width, Self.buffer.height == height {
+            Self.buffer.clear()
+        } else {
+            Self.buffer = StrokeBuffer(width: width, height: height)
+        }
+        var stroke = Stroke(brush: brush,
+                            color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
+                            opacity: Float(brush.opacity * components[3]),
+                            erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
                             last: sample, untilNextDab: 0)
         stamp(sample, stroke: &stroke)
         stroke.untilNextDab = step(for: sample.pressure, brush: brush)
+        redraw(&stroke)
         self.stroke = stroke
-        refresh()
     }
 
     func extend(to samples: [StrokeSample]) {
@@ -112,15 +122,15 @@ final class PaintSurface {
             walk(from: stroke.last, to: sample, stroke: &stroke)
             stroke.last = sample
         }
+        redraw(&stroke)
         self.stroke = stroke
-        refresh()
     }
 
     /// the pixels the stroke covered as they were before it, or nil if it changed nothing
     func end() -> PixelTile? {
         defer { stroke = nil }
         guard let stroke else { return nil }
-        let rect = stroke.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
+        let rect = Self.buffer.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
             .integral.intersection(CGRect(origin: .zero, size: size))
         return tile(from: stroke.before, in: rect)
     }
@@ -281,80 +291,49 @@ final class PaintSurface {
 
     private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
         let brush = stroke.brush
-        let radius = diameter(for: sample.pressure, brush: brush) / 2
-        let opacity = brush.opacity * brush.opacityCurve(sample.pressure)
+        let opacity = brush.opacityCurve(sample.pressure)
         guard opacity > 0 else { return }
+        let mask = DabMask(tip: brush.tip, diameter: diameter(for: sample.pressure, brush: brush),
+                           center: sample.point)
+        Self.buffer.stamp(mask, opacity: opacity, flow: 1)
+        stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
+    }
 
-        // Several dabs overlap each point, so per-dab alpha is chosen so their
-        // build-up on the centre line lands on the target opacity instead of saturating.
-        let alpha = 1 - pow(1 - opacity, 1 / stroke.overlap)
+    /// puts back the pixels under the pending dabs, then draws the stroke so far over them
+    private func redraw(_ stroke: inout Stroke) {
+        let rect = stroke.pending.intersection(CGRect(origin: .zero, size: size))
+        stroke.pending = .null
+        guard !rect.isEmpty, let before = stroke.before.cropping(to: rect) else { return }
+        let pixels = Self.buffer.pixels(in: rect, color: stroke.color, opacity: stroke.opacity)
+        guard let data = pixels.withUnsafeBytes({ CFDataCreate(nil, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }),
+              let provider = CGDataProvider(data: data),
+              let painted = CGImage(
+                width: Int(rect.width), height: Int(rect.height), bitsPerComponent: 32, bitsPerPixel: 128,
+                bytesPerRow: Int(rect.width) * 16, space: format.space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+                    .union(.byteOrder32Little).union(.floatComponents),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return }
 
         context.saveGState()
         defer { context.restoreGState() }
+        context.interpolationQuality = .none
+        // mirrors top to bottom about the rect's middle; a second pass undoes it
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.minY + rect.maxY)
+        context.concatenate(flip)
+        context.setBlendMode(.copy)
+        context.draw(before, in: rect)
         if let clip = stroke.clip {
+            context.concatenate(flip)
             context.addPath(clip)
             context.clip()
+            context.concatenate(flip)
         }
         // Source-atop keeps the destination's alpha exactly and only tints what's there.
         context.setBlendMode(stroke.erasing ? .destinationOut
                              : stroke.alphaLocked ? .sourceAtop : .normal)
-        context.setAlpha(alpha)
-
-        let center = sample.point
-        stroke.dirty = stroke.dirty.union(CGRect(x: center.x - radius - 1, y: center.y - radius - 1,
-                                                 width: radius * 2 + 2, height: radius * 2 + 2))
-        switch brush.edge {
-        case .soft:
-            context.drawRadialGradient(
-                stroke.gradient,
-                startCenter: center, startRadius: 0,
-                endCenter: center, endRadius: radius,
-                options: [])
-        case .hard:
-            context.setFillColor(stroke.color)
-            context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius,
-                                           width: radius * 2, height: radius * 2))
-        }
-    }
-
-    /// Dab coverage at distance `r` from the centre, in radii (0…1).
-    /// Soft is a Gaussian (σ = 0.4 r) shifted to reach zero at the rim; a linear
-    /// cone peaks too sharply and shows ripples at the dab spacing.
-    private static func falloff(_ r: CGFloat, edge: Brush.Edge) -> CGFloat {
-        guard r <= 1 else { return 0 }
-        switch edge {
-        case .hard:
-            return 1
-        case .soft:
-            let sigma: CGFloat = 0.4
-            let rim = exp(-1 / (2 * sigma * sigma))
-            return (exp(-(r * r) / (2 * sigma * sigma)) - rim) / (1 - rim)
-        }
-    }
-
-    /// Sum of dab coverage at one centre-line point for dabs spaced
-    /// `spacing × diameter` apart. Size-independent, since spacing scales with size.
-    private static func overlap(of brush: Brush) -> CGFloat {
-        let step = 2 * max(brush.spacing, 0.01)  // in radii
-        var total = falloff(0, edge: brush.edge)
-        var k: CGFloat = 1
-        while k * step <= 1 {
-            total += 2 * falloff(k * step, edge: brush.edge)
-            k += 1
-        }
-        return max(total, 1)
-    }
-
-    private static func softGradient(color: CGColor, in space: CGColorSpace?) -> CGGradient? {
-        let stops = 16
-        var colors: [CGColor] = []
-        var locations: [CGFloat] = []
-        for i in 0...stops {
-            let r = CGFloat(i) / CGFloat(stops)
-            colors.append(color.copy(alpha: color.alpha * falloff(r, edge: .soft)) ?? color)
-            locations.append(r)
-        }
-        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
+        context.draw(painted, in: rect)
+        refresh()
     }
 
     /// `color` as its gray on a gray layer

@@ -23,7 +23,20 @@ struct BrushDetail: View {
                     LabeledContent("Size", value: "\(Int(brush.diameter.rounded())) px")
                     LabeledContent("Opacity", value: brush.opacity.formatted(Self.percent))
                     LabeledContent("Spacing", value: brush.spacing.formatted(Self.percent))
-                    LabeledContent("Edge", value: brush.edge == .hard ? "Hard" : "Soft")
+                    let fade = brush.tip.horizontalFade == brush.tip.verticalFade
+                        ? brush.tip.horizontalFade.formatted(Self.percent)
+                        : "\(brush.tip.horizontalFade.formatted(Self.percent)) / \(brush.tip.verticalFade.formatted(Self.percent))"
+                    switch brush.tip.falloff {
+                    case .plain:
+                        LabeledContent("Falloff", value: "Default")
+                        LabeledContent("Fade", value: fade)
+                    case .gauss:
+                        LabeledContent("Falloff", value: "Gauss")
+                        LabeledContent("Fade", value: fade)
+                    case .curve:
+                        LabeledContent("Falloff", value: "Soft")
+                    }
+                    LabeledContent("Antialiasing", value: brush.tip.antialiased ? "On" : "Off")
                 }
                 Section("Pressure") {
                     CurveGraph(title: "Size", curve: brush.sizeCurve)

@@ -94,7 +94,8 @@ public struct KritaPreset: Sendable {
                 horizontalFade: attr(m["hfade"], 1),
                 verticalFade: attr(m["vfade"], 1),
                 spikes: m["spikes"].flatMap(Int.init) ?? 2,
-                antialiasEdges: m["antialiasEdges"] == "1"))
+                antialiasEdges: m["antialiasEdges"] == "1",
+                softnessCurve: m["softness_curve"].flatMap(KritaCurve.init(string:))))
         case "png_brush", "gbr_brush":
             shape = .image(
                 filename: a["filename"] ?? "",
@@ -207,6 +208,8 @@ public struct MaskGenerator: Sendable, Equatable {
     public let verticalFade: Double
     public let spikes: Int
     public let antialiasEdges: Bool
+    /// coverage from centre to rim, stored by "soft" tips
+    public let softnessCurve: KritaCurve?
 }
 
 /// A sensor-driven option ("Size", "Opacity", "Rotation", …).

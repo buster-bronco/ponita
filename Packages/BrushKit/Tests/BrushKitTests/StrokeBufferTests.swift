@@ -70,3 +70,21 @@ private func peak(_ buffer: StrokeBuffer) -> Float {
     #expect(CGRect(x: 0, y: 0, width: side, height: side).contains(buffer.dirty))
     #expect(peak(buffer) > 0)
 }
+
+@Test func pixelsAreTheColourTimesCoverageAndOpacity() {
+    var buffer = StrokeBuffer(width: side, height: side)
+    buffer.stamp(dab(at: middle), opacity: 1, flow: 1)
+    let color = SIMD3<Float>(0.2, 0.5, 0.9), opacity: Float = 0.5
+    let rect = buffer.dirty
+    let pixels = buffer.pixels(in: rect, color: color, opacity: opacity)
+    #expect(pixels.count == Int(rect.width * rect.height) * 4)
+
+    for row in 0..<Int(rect.height) {
+        for column in 0..<Int(rect.width) {
+            let alpha = buffer.coverage[(Int(rect.minY) + row) * side + Int(rect.minX) + column] * opacity
+            let expected = [color.x * alpha, color.y * alpha, color.z * alpha, alpha]
+            let start = (row * Int(rect.width) + column) * 4
+            #expect(zip(pixels[start..<start + 4], expected).allSatisfy { abs($0 - $1) < 1e-6 })
+        }
+    }
+}

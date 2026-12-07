@@ -1,3 +1,4 @@
+import BrushKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -26,18 +27,18 @@ extension Brush {
 
         // Tip
         var diameter: CGFloat = 20
-        var edge = Edge.hard
+        var roundTip = Brush.fallback.tip
         let tip = preset.brushTip
         switch tip?.shape {
         case .auto(let mask):
             diameter = mask.diameter
-            // Gauss and soft (curve-shaped) falloffs, or a default one that fades
-            // over half the radius, read as soft.
-            let soft = mask.falloff != "default" || min(mask.horizontalFade, mask.verticalFade) >= 0.5
-            edge = soft ? .soft : .hard
-            if mask.falloff != "gauss" {
-                lost.append("tip falloff \(mask.falloff) (fade \(mask.horizontalFade)/\(mask.verticalFade)) approximated as \(soft ? "soft" : "hard")")
+            let falloff: RoundTip.Falloff = switch mask.falloff {
+            case "gauss": .gauss
+            case "soft": .curve(BrushKit.Curve(points: (mask.softnessCurve ?? .linear).points.map { CGPoint(x: $0.x, y: $0.y) }))
+            default: .plain
             }
+            roundTip = RoundTip(falloff: falloff, horizontalFade: mask.horizontalFade,
+                                verticalFade: mask.verticalFade, antialiased: mask.antialiasEdges)
             if mask.shape != "circle" { lost.append("tip shape \(mask.shape)") }
             if mask.ratio != 1 { lost.append("tip ratio \(mask.ratio)") }
         case .image(let filename, let scale, _):
@@ -82,7 +83,7 @@ extension Brush {
             name: preset.name.replacingOccurrences(of: "_", with: " "),
             diameter: max(diameter, 1),
             spacing: tip?.spacing ?? 0.1,
-            edge: edge,
+            tip: roundTip,
             sizeCurve: size,
             opacity: opacityOption?.strength ?? 1,
             opacityCurve: opacityCurve,

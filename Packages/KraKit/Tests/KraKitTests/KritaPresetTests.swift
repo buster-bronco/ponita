@@ -83,6 +83,17 @@ private func preset(_ file: String) throws -> (KritaPreset, KritaBundle) {
     for p in imageTipped { #expect(p.tipImage(in: bundle)?.isEmpty == false, "\(p.name)") }
 }
 
+@Test func softTipsCarryTheirCurve() throws {
+    let bundle = try KritaBundle(url: kritaDefaults)
+    let soft = try bundle.presetPaths.compactMap { path -> MaskGenerator? in
+        guard case .auto(let mask) = try bundle.preset(at: path).brushTip?.shape, mask.falloff == "soft"
+        else { return nil }
+        return mask
+    }
+    #expect(!soft.isEmpty)
+    #expect(soft.allSatisfy { $0.softnessCurve != nil })
+}
+
 @Test func readsSmudgePresets() throws {
     let (round, _) = try preset("Round mixing brush")
     #expect(round.paintop == "colorsmudge")

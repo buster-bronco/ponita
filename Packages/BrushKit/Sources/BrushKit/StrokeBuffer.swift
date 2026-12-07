@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 
 /// one stroke's coverage of the canvas, built up dab by dab
@@ -48,6 +49,29 @@ public struct StrokeBuffer: Sendable {
             }
         }
         dirty = dirty.union(CGRect(x: left, y: top, width: right - left, height: bottom - top))
+    }
+
+    /// the stroke inside `rect` as premultiplied RGBA, row by row
+    public func pixels(in rect: CGRect, color: SIMD3<Float>, opacity: Float) -> [Float] {
+        let rect = rect.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !rect.isEmpty else { return [] }
+        let left = Int(rect.minX), top = Int(rect.minY), columns = Int(rect.width), rows = Int(rect.height)
+        let scales = [color.x * opacity, color.y * opacity, color.z * opacity, opacity]
+        var pixels = [Float](repeating: 0, count: columns * rows * scales.count)
+        coverage.withUnsafeBufferPointer { coverage in
+            pixels.withUnsafeMutableBufferPointer { pixels in
+                guard let covered = coverage.baseAddress, let painted = pixels.baseAddress else { return }
+                for row in 0..<rows {
+                    for (channel, scale) in scales.enumerated() {
+                        var scale = scale
+                        vDSP_vsmul(covered + (top + row) * width + left, 1, &scale,
+                                   painted + row * columns * scales.count + channel, scales.count,
+                                   vDSP_Length(columns))
+                    }
+                }
+            }
+        }
+        return pixels
     }
 
     /// empties the buffer for the next stroke
