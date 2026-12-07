@@ -27,20 +27,24 @@ extension Brush {
 
         // Tip
         var diameter: CGFloat = 20
-        var roundTip = Brush.fallback.tip
+        var autoTip = Brush.fallback.tip
         let tip = preset.brushTip
         switch tip?.shape {
         case .auto(let mask):
             diameter = mask.diameter
-            let falloff: RoundTip.Falloff = switch mask.falloff {
+            let falloff: AutoTip.Falloff = switch mask.falloff {
             case "gauss": .gauss
             case "soft": .curve(BrushKit.Curve(points: (mask.softnessCurve ?? .linear).points.map { CGPoint(x: $0.x, y: $0.y) }))
             default: .plain
             }
-            roundTip = RoundTip(falloff: falloff, horizontalFade: mask.horizontalFade,
-                                verticalFade: mask.verticalFade, antialiased: mask.antialiasEdges)
-            if mask.shape != "circle" { lost.append("tip shape \(mask.shape)") }
-            if mask.ratio != 1 { lost.append("tip ratio \(mask.ratio)") }
+            let rectangle = mask.shape == "rect"
+            autoTip = AutoTip(shape: rectangle && falloff == .plain ? .rectangle : .ellipse, falloff: falloff,
+                              horizontalFade: mask.horizontalFade, verticalFade: mask.verticalFade,
+                              antialiased: mask.antialiasEdges, ratio: mask.ratio,
+                              angle: tip?.angle ?? 0, density: tip?.density ?? 1)
+            if rectangle, falloff != .plain { lost.append("rectangle tip with \(mask.falloff) falloff, drawn as an ellipse") }
+            if mask.spikes != 2 { lost.append("tip spikes \(mask.spikes)") }
+            if let tip, tip.randomness != 0 { lost.append("tip randomness \(tip.randomness)") }
         case .image(let filename, let scale, _):
             let side = preset.tipImage(in: bundle).flatMap(Self.pixelSize).map { max($0.width, $0.height) } ?? 20
             diameter = side * scale
@@ -83,7 +87,7 @@ extension Brush {
             name: preset.name.replacingOccurrences(of: "_", with: " "),
             diameter: max(diameter, 1),
             spacing: tip?.spacing ?? 0.1,
-            tip: roundTip,
+            tip: autoTip,
             sizeCurve: size,
             opacity: opacityOption?.strength ?? 1,
             opacityCurve: opacityCurve,

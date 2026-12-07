@@ -7,6 +7,9 @@ struct BrushDetail: View {
     let done: () -> Void
 
     private static let percent = FloatingPointFormatStyle<CGFloat>.Percent().precision(.fractionLength(0))
+    private static let decimal = FloatingPointFormatStyle<CGFloat>().precision(.fractionLength(0...2))
+    private static let degrees = Measurement<UnitAngle>.FormatStyle(
+        width: .narrow, numberFormatStyle: FloatingPointFormatStyle<Double>().precision(.fractionLength(0)))
 
     var body: some View {
         NavigationStack {
@@ -23,6 +26,11 @@ struct BrushDetail: View {
                     LabeledContent("Size", value: "\(Int(brush.diameter.rounded())) px")
                     LabeledContent("Opacity", value: brush.opacity.formatted(Self.percent))
                     LabeledContent("Spacing", value: brush.spacing.formatted(Self.percent))
+                    LabeledContent("Shape", value: brush.tip.shape == .rectangle ? "Rectangle" : "Ellipse")
+                    LabeledContent("Ratio", value: brush.tip.ratio.formatted(Self.decimal))
+                    LabeledContent("Angle", value: Measurement(value: Double(brush.tip.angle), unit: UnitAngle.radians)
+                        .converted(to: .degrees).formatted(Self.degrees))
+                    LabeledContent("Density", value: brush.tip.density.formatted(Self.percent))
                     let fade = brush.tip.horizontalFade == brush.tip.verticalFade
                         ? brush.tip.horizontalFade.formatted(Self.percent)
                         : "\(brush.tip.horizontalFade.formatted(Self.percent)) / \(brush.tip.verticalFade.formatted(Self.percent))"

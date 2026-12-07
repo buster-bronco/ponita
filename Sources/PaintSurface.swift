@@ -294,7 +294,7 @@ final class PaintSurface {
         let opacity = brush.opacityCurve(sample.pressure)
         guard opacity > 0 else { return }
         let mask = DabMask(tip: brush.tip, diameter: diameter(for: sample.pressure, brush: brush),
-                           center: sample.point)
+                           center: sample.point, seed: .random(in: .min ... .max))
         Self.buffer.stamp(mask, opacity: opacity, flow: 1)
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
     }

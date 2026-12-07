@@ -1,8 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// a round brush tip, with the fields a .kpp mask generator stores
-public struct RoundTip: Sendable, Equatable {
+/// a generated brush tip, with the fields a .kpp auto brush stores
+public struct AutoTip: Sendable, Equatable {
+    public enum Shape: Sendable, Equatable {
+        case ellipse
+        case rectangle
+    }
+
     public enum Falloff: Sendable, Equatable {
         /// solid core, then a fade out to the rim
         case plain
@@ -12,6 +17,8 @@ public struct RoundTip: Sendable, Equatable {
         case curve(Curve)
     }
 
+    /// rectangles are drawn for the plain falloff only
+    public var shape: Shape
     public var falloff: Falloff
     /// 0…1 along x; 1 is solid out to the rim
     public var horizontalFade: CGFloat
@@ -19,12 +26,43 @@ public struct RoundTip: Sendable, Equatable {
     public var verticalFade: CGFloat
     /// fades the rim and averages several samples per pixel in small dabs
     public var antialiased: Bool
+    /// height over width
+    public var ratio: CGFloat
+    /// radians the tip is turned about its centre
+    public var angle: CGFloat
+    /// share of its covered pixels each dab keeps, 0…1
+    public var density: CGFloat
 
-    public init(falloff: Falloff, horizontalFade: CGFloat, verticalFade: CGFloat, antialiased: Bool) {
+    public init(shape: Shape = .ellipse, falloff: Falloff, horizontalFade: CGFloat, verticalFade: CGFloat,
+                antialiased: Bool, ratio: CGFloat = 1, angle: CGFloat = 0, density: CGFloat = 1) {
+        self.shape = shape
         self.falloff = falloff
         self.horizontalFade = horizontalFade
         self.verticalFade = verticalFade
         self.antialiased = antialiased
+        self.ratio = ratio
+        self.angle = angle
+        self.density = density
+    }
+
+    /// the box around the turned tip at a diameter
+    public func turnedSize(diameter: CGFloat) -> CGSize {
+        let height = diameter * ratio
+        let across = abs(cos(angle)), down = abs(sin(angle))
+        return CGSize(width: diameter * across + height * down, height: diameter * down + height * across)
+    }
+}
+
+/// the SplitMix64 generator, so a seed always gives the same numbers
+struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
     }
 }
 
@@ -48,20 +86,23 @@ public struct DabMask: Sendable {
     static let curveSamplesPerPixel = 4.0
     /// pixels over which an antialiased rim fades out
     static let rimFade = 1.0
-    /// antialiased dabs under this diameter average a grid of samples per pixel
-    static let supersampledBelow: CGFloat = 10
+    /// antialiased dabs narrower or shorter than this average a grid of samples per pixel
+    static let supersampledBelow = 10.0
     /// samples per pixel side in that grid
     static let supersampling = 3
-    /// antialiased dabs under this diameter use the finer grid
-    static let finelySupersampledBelow: CGFloat = 1
+    /// antialiased dabs narrower or shorter than this use the finer grid
+    static let finelySupersampledBelow = 1.0
     /// samples per pixel side in the finer grid
     static let fineSupersampling = 6
 
-    /// `center` is in canvas points and may fall between pixels
-    public init(tip: RoundTip, diameter: CGFloat, center: CGPoint) {
-        let radius = Double(diameter) / 2
+    /// `center` is in canvas points and may fall between pixels; `seed` picks the pixels density drops
+    public init(tip: AutoTip, diameter: CGFloat, center: CGPoint, seed: UInt64) {
+        let radius = Double(diameter) / 2, ratio = Double(tip.ratio)
+        let radiusY = radius * ratio
         let centerX = Double(center.x), centerY = Double(center.y)
-        guard radius > 0, radius.isFinite, centerX.isFinite, centerY.isFinite else {
+        let turned = tip.turnedSize(diameter: diameter)
+        let reachX = Double(turned.width) / 2, reachY = Double(turned.height) / 2
+        guard radius > 0, radiusY > 0, reachX.isFinite, reachY.isFinite, centerX.isFinite, centerY.isFinite else {
             x = 0
             y = 0
             width = 0
@@ -72,20 +113,33 @@ public struct DabMask: Sendable {
         let fadeX = min(max(Double(tip.horizontalFade), 0), 1)
         let fadeY = min(max(Double(tip.verticalFade), 0), 1)
 
-        // coverage at an offset from the centre, in pixels
+        // coverage at an offset from the centre, in pixels along the unturned tip's axes
         let sample: (Double, Double) -> Double
         switch tip.falloff {
         case .plain:
             let coreX = fadeX > 0 ? fadeX * radius : Self.smallestCore
-            let coreY = fadeY > 0 ? fadeY * radius : Self.smallestCore
+            let coreY = fadeY > 0 ? fadeY * radiusY : Self.smallestCore
             let inset = tip.antialiased ? Self.rimFade : 0
-            sample = { dx, dy in
-                let toRim = (dx * dx + dy * dy) / (radius * radius)
-                guard toRim <= 1 else { return 0 }
-                let coreDX = (abs(dx) + inset) / coreX, coreDY = (abs(dy) + inset) / coreY
-                let toCore = coreDX * coreDX + coreDY * coreDY
-                guard toCore > 1 else { return 1 }
-                return 1 - toRim * (toCore - 1) / (toCore - toRim)
+            switch tip.shape {
+            case .ellipse:
+                sample = { dx, dy in
+                    let rimDX = dx / radius, rimDY = dy / radiusY
+                    let toRim = rimDX * rimDX + rimDY * rimDY
+                    guard toRim <= 1 else { return 0 }
+                    let coreDX = (abs(dx) + inset) / coreX, coreDY = (abs(dy) + inset) / coreY
+                    let toCore = coreDX * coreDX + coreDY * coreDY
+                    guard toCore > 1 else { return 1 }
+                    return 1 - toRim * (toCore - 1) / (toCore - toRim)
+                }
+            case .rectangle:
+                sample = { dx, dy in
+                    let toRimX = abs(dx) / radius, toRimY = abs(dy) / radiusY
+                    guard toRimX <= 1, toRimY <= 1 else { return 0 }
+                    let toCoreX = (abs(dx) + inset) / coreX, toCoreY = (abs(dy) + inset) / coreY
+                    let fadedX = toCoreX > 1 ? toRimX * (toCoreX - 1) / (toCoreX - toRimX) : 0
+                    let fadedY = toCoreY > 1 ? toRimY * (toCoreY - 1) / (toCoreY - toRimY) : 0
+                    return 1 - max(fadedX, fadedY)
+                }
             }
 
         case .gauss:
@@ -99,7 +153,8 @@ public struct DabMask: Sendable {
             let fadeStart = max(radius - Self.rimFade, 0)
             let fadeStartCoverage = profile(fadeStart)
             sample = { dx, dy in
-                let distance = (dx * dx + dy * dy).squareRoot()
+                let tall = dy / ratio
+                let distance = (dx * dx + tall * tall).squareRoot()
                 guard distance <= radius else { return 0 }
                 if tip.antialiased, distance > fadeStart {
                     return fadeStartCoverage * (radius - distance) / (radius - fadeStart)
@@ -119,7 +174,8 @@ public struct DabMask: Sendable {
             let fadeStart = fadeStartRadius * fadeStartRadius
             let fadeStartCoverage = profile(fadeStart)
             sample = { dx, dy in
-                let toRim = (dx * dx + dy * dy) / (radius * radius)
+                let rimDX = dx / radius, rimDY = dy / radiusY
+                let toRim = rimDX * rimDX + rimDY * rimDY
                 guard toRim <= 1 else { return 0 }
                 if tip.antialiased, toRim > fadeStart {
                     return fadeStartCoverage * (1 - toRim) / (1 - fadeStart)
@@ -128,11 +184,15 @@ public struct DabMask: Sendable {
             }
         }
 
-        let left = Int((centerX - radius).rounded(.down)), top = Int((centerY - radius).rounded(.down))
-        let width = Int((centerX + radius).rounded(.up)) - left
-        let height = Int((centerY + radius).rounded(.up)) - top
-        let side = !tip.antialiased || diameter >= Self.supersampledBelow ? 1
-            : diameter < Self.finelySupersampledBelow ? Self.fineSupersampling : Self.supersampling
+        let left = Int((centerX - reachX).rounded(.down)), top = Int((centerY - reachY).rounded(.down))
+        let width = Int((centerX + reachX).rounded(.up)) - left
+        let height = Int((centerY + reachY).rounded(.up)) - top
+        let narrowest = min(radius, radiusY) * 2
+        let side = !tip.antialiased || narrowest >= Self.supersampledBelow ? 1
+            : narrowest < Self.finelySupersampledBelow ? Self.fineSupersampling : Self.supersampling
+        let cosine = cos(Double(tip.angle)), sine = sin(Double(tip.angle))
+        let density = Double(tip.density)
+        var generator = SplitMix64(state: seed)
 
         var coverage = [Float](repeating: 0, count: width * height)
         for row in 0..<height {
@@ -142,9 +202,10 @@ public struct DabMask: Sendable {
                     let dy = Double(top + row) + (Double(subRow) + 0.5) / Double(side) - centerY
                     for subColumn in 0..<side {
                         let dx = Double(left + column) + (Double(subColumn) + 0.5) / Double(side) - centerX
-                        sum += sample(dx, dy)
+                        sum += sample(cosine * dx - sine * dy, sine * dx + cosine * dy)
                     }
                 }
+                if density < 1, sum > 0, Double.random(in: 0..<1, using: &generator) > density { continue }
                 coverage[row * width + column] = Float(sum / Double(side * side))
             }
         }

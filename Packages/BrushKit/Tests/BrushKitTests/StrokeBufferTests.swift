@@ -7,8 +7,8 @@ private let middle = CGPoint(x: 50.5, y: 50.5)
 
 /// a soft-edged dab, so its pixels span the whole range of coverage
 private func dab(at center: CGPoint) -> DabMask {
-    DabMask(tip: RoundTip(falloff: .gauss, horizontalFade: 0.3, verticalFade: 0.3, antialiased: false),
-            diameter: 30, center: center)
+    DabMask(tip: AutoTip(falloff: .gauss, horizontalFade: 0.3, verticalFade: 0.3, antialiased: false),
+            diameter: 30, center: center, seed: 0)
 }
 
 private func peak(_ buffer: StrokeBuffer) -> Float {

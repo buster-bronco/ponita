@@ -45,7 +45,7 @@ struct BrushSource: Sendable {
     let unsupported: [String]
 }
 
-/// A round brush tip. Eraser mode lets any brush erase with its own shape;
+/// A brush. Eraser mode lets any brush erase with its own shape;
 /// a preset whose `compositeOp` is "erase" always erases.
 struct Brush: Sendable, Identifiable {
     /// Preset name; unique among presets, so it doubles as the id.
@@ -56,7 +56,7 @@ struct Brush: Sendable, Identifiable {
     /// Distance between dabs as a fraction of the current diameter.
     var spacing: CGFloat
     /// shape of one dab
-    var tip: RoundTip
+    var tip: AutoTip
     var sizeCurve: Curve
     /// opacity of the whole stroke, 0…1
     var opacity: CGFloat
@@ -72,7 +72,7 @@ struct Brush: Sendable, Identifiable {
         name: "Basic Round",
         diameter: 40,
         spacing: 0.2,
-        tip: RoundTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
+        tip: AutoTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
         sizeCurve: .linear,
         opacity: 1,
         opacityCurve: .linear
