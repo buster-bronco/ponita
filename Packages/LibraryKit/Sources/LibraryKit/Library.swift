@@ -13,12 +13,15 @@ public struct Library: Sendable {
             at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         return urls
             .filter { $0.pathExtension.lowercased() == "kra" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .sorted {
+                $0.deletingPathExtension().lastPathComponent
+                    .localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending
+            }
     }
 
-    /// copies a picked file into the library, numbered on a name clash
+    /// copies a file into the library, numbered on a name clash
     @discardableResult
-    public func importFile(_ source: URL) throws -> URL {
+    public func copy(_ source: URL) throws -> URL {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
@@ -66,6 +69,11 @@ public struct Library: Sendable {
             ? folder.appending(path: file) : uniqueURL(for: file)
         try FileManager.default.moveItem(at: url, to: new)
         return new
+    }
+
+    /// moves `url` to Recently Deleted
+    public func trash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
     }
 
     /// lowercased names of everything in the folder

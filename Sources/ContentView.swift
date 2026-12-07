@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var importing = false
     @State private var creating = false
     @State private var renaming: URL?
+    @State private var deleting: URL?
     @State private var failure: (title: String, message: String)?
     @State private var ops = FileOps()
     @State private var cache = CanvasCache()
@@ -21,6 +22,15 @@ struct ContentView: View {
                 NavigationLink(url.deletingPathExtension().lastPathComponent, value: CanvasFile(url))
                     .contextMenu {
                         Button("Rename…", systemImage: "pencil") { renaming = url }
+                        Button("Duplicate", systemImage: "plus.square.on.square") {
+                            Task {
+                                await change("Duplicating…", failing: "Couldn’t duplicate") {
+                                    try Library.documents.copy(url)
+                                }
+                            }
+                        }
+                        ShareLink(item: url) { Label("Share…", systemImage: "square.and.arrow.up") }
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = url }
                     }
             }
             .overlay {
@@ -43,12 +53,12 @@ struct ContentView: View {
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.kra],
                           allowsMultipleSelection: true) { result in
-                do {
-                    for url in try result.get() { try Library.documents.importFile(url) }
-                } catch {
-                    failure = ("Import failed", error.localizedDescription)
+                guard let urls = try? result.get() else { return }
+                Task {
+                    await change("Importing…", failing: "Import failed") {
+                        for url in urls { try Library.documents.copy(url) }
+                    }
                 }
-                reload()
             }
             .sheet(isPresented: $creating) {
                 NewCanvasSheet { blank, name in
@@ -61,6 +71,19 @@ struct ContentView: View {
                 Text(failure?.message ?? "")
             }
             .renaming($renaming) { _, _ in reload() }
+            .alert("Delete “\(deleting?.deletingPathExtension().lastPathComponent ?? "")”?",
+                   isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                   presenting: deleting) { url in
+                Button("Delete", role: .destructive) {
+                    Task {
+                        await change("Deleting…", failing: "Couldn’t delete") { try Library.documents.trash(url) }
+                        cache.removed(url)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("It moves to Recently Deleted in the Files app.")
+            }
             .refreshable { reload() }
         }
         .environment(ops)
@@ -86,6 +109,16 @@ struct ContentView: View {
         } catch {
             failure = ("Couldn’t create the canvas", error.localizedDescription)
         }
+    }
+
+    /// runs a file change behind the modal, then reloads; a failure shows under `title`
+    private func change(_ busy: String, failing title: String, _ op: @escaping @Sendable () throws -> Void) async {
+        do {
+            try await ops.run(busy) { try await Task.detached(operation: op).value }
+        } catch {
+            failure = (title, error.localizedDescription)
+        }
+        reload()
     }
 
     private func reload() {

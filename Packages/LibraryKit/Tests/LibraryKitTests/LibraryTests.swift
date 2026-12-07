@@ -84,17 +84,24 @@ private func names(in library: Library) -> Set<String> {
     }
 }
 
-@Test func importCopiesAndKeepsBothOnAClash() throws {
+@Test func copyKeepsBothOnAClash() throws {
     try withLibrary { library in
         try withLibrary { outside in
             let source = try makeFile("Art.kra", in: outside.folder)
-            let first = try library.importFile(source)
-            let second = try library.importFile(source)
+            let first = try library.copy(source)
+            let second = try library.copy(source)
             #expect(exists(source))
             #expect(first != second)
             #expect(names(in: library).count == 2)
             #expect(try Data(contentsOf: first) == Data(contentsOf: source))
             #expect(try Data(contentsOf: second) == Data(contentsOf: source))
+
+            // a file of the library's own is duplicated
+            let duplicate = try library.copy(first)
+            #expect(names(in: library).count == 3)
+            #expect(try Data(contentsOf: duplicate) == Data(contentsOf: source))
+            // the original lists before its copies
+            #expect(library.files().first?.lastPathComponent == first.lastPathComponent)
         }
     }
 }

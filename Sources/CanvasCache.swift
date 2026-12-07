@@ -64,6 +64,11 @@ final class CanvasCache {
         entry?.url = new
     }
 
+    /// drops the entry when the app deletes its file
+    func removed(_ url: URL) {
+        if entry?.url == url { entry = nil }
+    }
+
     func clear() {
         entry = nil
     }
