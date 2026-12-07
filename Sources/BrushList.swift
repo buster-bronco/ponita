@@ -111,9 +111,8 @@ struct SliderRow: View {
                 Text(title)
                     .frame(width: 64, alignment: .leading)
             }
-            Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
-                .accessibilityLabel(title)
-                .accessibilityValue(text)
+            TrackSlider(value: $value, range: range, label: title, valueText: text,
+                        onEditingChanged: onEditingChanged)
             Text(text)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)

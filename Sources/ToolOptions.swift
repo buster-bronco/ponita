@@ -57,10 +57,22 @@ struct BrushBar: View {
                 BrushControls(brush: $brush)
                     .frame(width: 360)
             }
-            Toggle("Eraser", systemImage: "eraser", isOn: presetErases ? .constant(true) : $erasing)
-                .toggleStyle(.button)
-                .labelStyle(.iconOnly)
-                .disabled(presetErases)
+            let isErasing = presetErases || erasing
+            Button {
+                erasing.toggle()
+            } label: {
+                Image(systemName: isErasing ? "eraser.fill" : "eraser")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(isErasing ? Color(uiColor: .systemBackground) : .primary)
+                    .background(isErasing ? Color.primary : .clear, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Eraser")
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityValue(isErasing ? "On" : "Off")
+            .disabled(presetErases)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -260,10 +272,8 @@ struct FillBar: View {
                         text: String) -> some View {
         HStack {
             Text(title)
-            Slider(value: value, in: range)
+            TrackSlider(value: value, range: range, label: title, valueText: text)
                 .frame(width: 140)
-                .accessibilityLabel(title)
-                .accessibilityValue(text)
             Text(text)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
