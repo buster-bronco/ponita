@@ -36,6 +36,8 @@ struct Brush: Sendable, Identifiable {
     var flow: DabOption
     /// each dab's turn on top of the tip's angle; nil when the preset has it off
     var rotation: DabOption? = nil
+    /// how far each dab lands from the path, as a share of its longer side; nil when the preset has it off
+    var scatter: DabOption? = nil
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset

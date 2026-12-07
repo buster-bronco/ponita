@@ -10,7 +10,7 @@ import os
 extension Brush {
     /// Options a preset can switch on that the engine ignores today, by Krita id.
     private static let ignoredOptions = [
-        "Ratio", "Scatter", "Spacing", "Mirror", "Softness", "Sharpness",
+        "Ratio", "Spacing", "Mirror", "Softness", "Sharpness",
         "Darken", "Mix", "h", "s", "v", "Rate", "Gradient",
     ]
     /// Colorsmudge-only options. Krita keeps them in presets of other engines
@@ -67,6 +67,15 @@ extension Brush {
         if let rotationOption, rotationOption.useCurve, !rotationOption.sensors.isEmpty, rotation?.sensors.isEmpty == true {
             rotation = nil
         }
+        var scatter = Self.option(preset.curveOption("Scatter"), lost: &lost)
+        scatter?.range = Self.scatterRange
+        // presets from old versions keep the amount under another key
+        if preset.double("ScatterValue") == nil, let amount = preset.double("Scattering/Amount") {
+            scatter?.strength = amount
+        }
+        let scatterAcross = preset.bool("Scattering/AxisX") ?? true, scatterDown = preset.bool("Scattering/AxisY") ?? true
+        if scatter != nil, scatterAcross != scatterDown { lost.append("Scatter along one axis") }
+        if !scatterAcross || !scatterDown { scatter = nil }
 
         let engineOptions = Self.ignoredOptions + (preset.paintop == "colorsmudge" ? Self.smudgeOptions : [])
         for id in engineOptions {
@@ -95,6 +104,7 @@ extension Brush {
             dabOpacity: dabOpacity,
             flow: flow,
             rotation: rotation,
+            scatter: scatter,
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))
@@ -102,6 +112,9 @@ extension Brush {
 
     /// sensors the engine has, by Krita id
     private static let sensors: [String: Sensor] = ["pressure": .pressure, "ascension": .tiltDirection]
+
+    /// the values Krita lets Scatter take
+    private static let scatterRange: ClosedRange<CGFloat> = 0...5
 
     /// a preset option with the sensors the engine has, nil when it is switched off;
     /// `alwaysOn` options (Opacity, Flow) have no switch in the pixel engine

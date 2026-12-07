@@ -44,6 +44,7 @@ struct BrushDetail: View {
                             }
                         }.joined(separator: ", ")
                     } ?? "Off")
+                    LabeledContent("Scatter", value: brush.scatter?.strength.formatted(Self.percent) ?? "Off")
                     LabeledContent("Density", value: brush.tip.density.formatted(Self.percent))
                     let fade = brush.tip.horizontalFade == brush.tip.verticalFade
                         ? brush.tip.horizontalFade.formatted(Self.percent)

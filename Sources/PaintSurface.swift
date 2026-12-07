@@ -293,12 +293,18 @@ final class PaintSurface {
         let turn = brush.rotation?.turn(for: input, canvasRotation: stroke.canvasRotation) ?? stroke.canvasRotation
         stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
         stroke.dabs.turn = turn
-        let opacity = brush.dabOpacity.scale(for: input)
-        guard opacity > 0 else { return }
         var tip = brush.tip
         tip.angle += turn
-        let mask = DabMask(tip: tip, diameter: diameter,
-                           center: sample.point, seed: .random(in: .min ... .max))
+        var center = sample.point
+        if let scatter = brush.scatter {
+            let turned = tip.turnedSize(diameter: diameter)
+            let reach = max(turned.width, turned.height) * scatter.scale(for: input)
+            center.x += .random(in: -1...1) * reach
+            center.y += .random(in: -1...1) * reach
+        }
+        let opacity = brush.dabOpacity.scale(for: input)
+        guard opacity > 0 else { return }
+        let mask = DabMask(tip: tip, diameter: diameter, center: center, seed: .random(in: .min ... .max))
         Self.buffer.stamp(mask, opacity: opacity, flow: brush.flow.scale(for: input))
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
     }
