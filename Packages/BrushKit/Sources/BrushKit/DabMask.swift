@@ -33,6 +33,9 @@ public struct AutoTip: Sendable, Equatable {
     /// share of its covered pixels each dab keeps, 0…1
     public var density: CGFloat
 
+    /// pixels of width or height below which a dab is skipped
+    public static let smallestSide: CGFloat = 0.01
+
     public init(shape: Shape = .ellipse, falloff: Falloff, horizontalFade: CGFloat, verticalFade: CGFloat,
                 antialiased: Bool, ratio: CGFloat = 1, angle: CGFloat = 0, density: CGFloat = 1) {
         self.shape = shape

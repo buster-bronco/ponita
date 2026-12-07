@@ -1,3 +1,4 @@
+import BrushKit
 import Charts
 import SwiftUI
 
@@ -52,8 +53,9 @@ struct BrushDetail: View {
                     LabeledContent("Antialiasing", value: brush.tip.antialiased ? "On" : "Off")
                 }
                 Section("Pressure") {
-                    CurveGraph(title: "Size", curve: brush.sizeCurve)
-                    CurveGraph(title: "Opacity", curve: brush.opacityCurve)
+                    CurveGraph(title: "Size", option: brush.size)
+                    CurveGraph(title: "Opacity", option: brush.dabOpacity)
+                    CurveGraph(title: "Flow", option: brush.flow)
                 }
                 if let source = brush.source {
                     Section("Source") {
@@ -80,16 +82,18 @@ struct BrushDetail: View {
     }
 }
 
-/// a pressure curve, both axes 0…1; flat when the setting ignores pressure
+/// an option's value by pressure, both axes 0…1; flat when the option ignores pressure
 private struct CurveGraph: View {
     let title: String
-    let curve: Curve
+    let option: DabOption
 
     var body: some View {
         VStack(alignment: .leading) {
             Text(title)
-            Chart(Array(curve.points.enumerated()), id: \.offset) { _, point in
-                LineMark(x: .value("Pressure", Double(point.x)), y: .value(title, Double(point.y)))
+            Chart {
+                LinePlot(x: "Pressure", y: title) { pressure in
+                    Double(option.scale(for: DabInput(pressure: pressure)))
+                }
             }
             .chartXScale(domain: 0...1)
             .chartYScale(domain: 0...1)

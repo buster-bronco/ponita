@@ -2,37 +2,6 @@ import BrushKit
 import CoreGraphics
 import Foundation
 
-/// Maps a 0…1 sensor value (pressure) to a 0…1 output, Krita-style.
-/// Piecewise-linear between control points; Krita uses a spline, close enough for now.
-struct Curve: Sendable {
-    /// Control points sorted by x, both axes in 0…1.
-    let points: [CGPoint]
-
-    static let linear = Curve(points: [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)])
-
-    /// Ignores the input.
-    static func constant(_ y: CGFloat) -> Curve {
-        Curve(points: [CGPoint(x: 0, y: y), CGPoint(x: 1, y: y)])
-    }
-
-    func callAsFunction(_ x: CGFloat) -> CGFloat {
-        let x = min(max(x, 0), 1)
-        guard let first = points.first, let last = points.last else { return x }
-        if x <= first.x { return first.y }
-        if x >= last.x { return last.y }
-        for (a, b) in zip(points, points.dropFirst()) where x <= b.x {
-            let t = b.x > a.x ? (x - a.x) / (b.x - a.x) : 0
-            return a.y + (b.y - a.y) * t
-        }
-        return last.y
-    }
-
-    /// Same shape with every output multiplied by `factor`.
-    func scaled(by factor: CGFloat) -> Curve {
-        Curve(points: points.map { CGPoint(x: $0.x, y: $0.y * factor) })
-    }
-}
-
 /// the Krita preset an imported brush came from
 struct BrushSource: Sendable {
     /// bundle file name, like "Essential Brushes"
@@ -57,11 +26,14 @@ struct Brush: Sendable, Identifiable {
     var spacing: DabSpacing
     /// shape of one dab
     var tip: AutoTip
-    var sizeCurve: Curve
+    /// each dab's size as a share of the diameter
+    var size: DabOption
     /// opacity of the whole stroke, 0…1
     var opacity: CGFloat
-    /// opacity of each dab by pressure, 0…1
-    var opacityCurve: Curve
+    /// opacity of each dab, 0…1
+    var dabOpacity: DabOption
+    /// share of the way each dab takes a pixel toward its opacity
+    var flow: DabOption
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset
@@ -73,8 +45,9 @@ struct Brush: Sendable, Identifiable {
         diameter: 40,
         spacing: .relative(0.2),
         tip: AutoTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
-        sizeCurve: .linear,
+        size: DabOption(sensors: [SensorCurve(.pressure)]),
         opacity: 1,
-        opacityCurve: .linear
+        dabOpacity: DabOption(sensors: [SensorCurve(.pressure)]),
+        flow: DabOption()
     )
 }

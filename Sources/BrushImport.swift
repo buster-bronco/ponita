@@ -34,7 +34,7 @@ extension Brush {
             diameter = mask.diameter
             let falloff: AutoTip.Falloff = switch mask.falloff {
             case "gauss": .gauss
-            case "soft": .curve(BrushKit.Curve(points: (mask.softnessCurve ?? .linear).points.map { CGPoint(x: $0.x, y: $0.y) }))
+            case "soft": .curve(Curve(points:(mask.softnessCurve ?? .linear).points.map { CGPoint(x: $0.x, y: $0.y) }))
             default: .plain
             }
             let rectangle = mask.shape == "rect"
@@ -55,17 +55,13 @@ extension Brush {
             lost.append("no brush_definition")
         }
 
-        // Size and opacity: the only dynamics the engine has, driven by pressure.
-        // Size strength scales the curve; opacity strength is the brush's opacity
-        let sizeOption = preset.curveOption("Size")
-        let size = Self.pressureCurve(sizeOption, alwaysOn: false, lost: &lost)
-            .scaled(by: sizeOption.map { $0.isChecked == true ? $0.strength : 1 } ?? 1)
+        let size = Self.option(preset.curveOption("Size"), alwaysOn: false, lost: &lost)
         let opacityOption = preset.curveOption("Opacity")
-        let opacityCurve = Self.pressureCurve(opacityOption, alwaysOn: true, lost: &lost)
+        var dabOpacity = Self.option(opacityOption, alwaysOn: true, lost: &lost)
+        // the whole stroke carries opacity's strength
+        dabOpacity.strength = 1
+        let flow = Self.option(preset.curveOption("Flow"), alwaysOn: true, lost: &lost)
 
-        if let flow = preset.curveOption("Flow"), flow.useCurve || flow.strength < 1 {
-            lost.append("flow")
-        }
         let engineOptions = Self.ignoredOptions + (preset.paintop == "colorsmudge" ? Self.smudgeOptions : [])
         for id in engineOptions {
             guard let option = preset.curveOption(id), option.isChecked == true else { continue }
@@ -88,27 +84,28 @@ extension Brush {
             spacing: tip.map { $0.useAutoSpacing ? .auto(coefficient: $0.autoSpacingCoeff) : .relative($0.spacing) }
                 ?? .relative(0.1),
             tip: autoTip,
-            sizeCurve: size,
+            size: size,
             opacity: opacityOption?.strength ?? 1,
-            opacityCurve: opacityCurve,
+            dabOpacity: dabOpacity,
+            flow: flow,
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))
     }
 
-    /// `alwaysOn` options (Opacity) have no switch in Krita's pixel engine.
-    private static func pressureCurve(_ option: CurveOption?, alwaysOn: Bool,
-                                      lost: inout [String]) -> Curve {
-        guard let option, alwaysOn || option.isChecked == true, option.useCurve else {
-            return .constant(1)
+    /// a preset option with the sensors the engine has; `alwaysOn` options (Opacity, Flow) have no switch in the pixel engine
+    private static func option(_ option: CurveOption?, alwaysOn: Bool, lost: inout [String]) -> DabOption {
+        guard let option, alwaysOn || option.isChecked == true else { return DabOption() }
+        var sensors: [SensorCurve] = []
+        for sensor in option.useCurve ? option.sensors : [] {
+            guard sensor.id == "pressure" else {
+                lost.append("\(option.id) from \(sensor.id)")
+                continue
+            }
+            sensors.append(SensorCurve(.pressure, curve: Curve(
+                points: option.curve(for: sensor).points.map { CGPoint(x: $0.x, y: $0.y) })))
         }
-        for sensor in option.sensors where sensor.id != "pressure" {
-            lost.append("\(option.id) from \(sensor.id)")
-        }
-        guard let pressure = option.sensors.first(where: { $0.id == "pressure" }) else {
-            return .constant(1)
-        }
-        return Curve(points: option.curve(for: pressure).points.map { CGPoint(x: $0.x, y: $0.y) })
+        return DabOption(strength: option.strength, sensors: sensors)
     }
 
     private static func pixelSize(_ png: Data) -> CGSize? {

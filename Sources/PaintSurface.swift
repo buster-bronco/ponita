@@ -277,13 +277,18 @@ final class PaintSurface {
     /// stamps one dab and sets the distances to the next from its size
     private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
         let brush = stroke.brush
-        let diameter = max(brush.diameter * brush.sizeCurve(sample.pressure), 1)
+        let input = DabInput(pressure: sample.pressure)
+        let diameter = brush.diameter * brush.size.scale(for: input)
+        guard min(diameter, diameter * brush.tip.ratio) >= AutoTip.smallestSide else {
+            stroke.dabs.distances = .zero
+            return
+        }
         stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
-        let opacity = brush.opacityCurve(sample.pressure)
+        let opacity = brush.dabOpacity.scale(for: input)
         guard opacity > 0 else { return }
         let mask = DabMask(tip: brush.tip, diameter: diameter,
                            center: sample.point, seed: .random(in: .min ... .max))
-        Self.buffer.stamp(mask, opacity: opacity, flow: 1)
+        Self.buffer.stamp(mask, opacity: opacity, flow: brush.flow.scale(for: input))
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
     }
 
