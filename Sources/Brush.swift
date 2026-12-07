@@ -53,8 +53,8 @@ struct Brush: Sendable, Identifiable {
     var id: String { name }
     /// Diameter in image pixels at full pressure.
     var diameter: CGFloat
-    /// Distance between dabs as a fraction of the current diameter.
-    var spacing: CGFloat
+    /// distance between dabs
+    var spacing: DabSpacing
     /// shape of one dab
     var tip: AutoTip
     var sizeCurve: Curve
@@ -71,7 +71,7 @@ struct Brush: Sendable, Identifiable {
     static let fallback = Brush(
         name: "Basic Round",
         diameter: 40,
-        spacing: 0.2,
+        spacing: .relative(0.2),
         tip: AutoTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
         sizeCurve: .linear,
         opacity: 1,

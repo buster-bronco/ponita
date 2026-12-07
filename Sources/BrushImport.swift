@@ -54,7 +54,6 @@ extension Brush {
         case nil:
             lost.append("no brush_definition")
         }
-        if let tip, tip.useAutoSpacing { lost.append("auto spacing") }
 
         // Size and opacity: the only dynamics the engine has, driven by pressure.
         // Size strength scales the curve; opacity strength is the brush's opacity
@@ -86,7 +85,8 @@ extension Brush {
         self.init(
             name: preset.name.replacingOccurrences(of: "_", with: " "),
             diameter: max(diameter, 1),
-            spacing: tip?.spacing ?? 0.1,
+            spacing: tip.map { $0.useAutoSpacing ? .auto(coefficient: $0.autoSpacingCoeff) : .relative($0.spacing) }
+                ?? .relative(0.1),
             tip: autoTip,
             sizeCurve: size,
             opacity: opacityOption?.strength ?? 1,

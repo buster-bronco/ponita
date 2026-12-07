@@ -25,7 +25,12 @@ struct BrushDetail: View {
                 Section("Tip") {
                     LabeledContent("Size", value: "\(Int(brush.diameter.rounded())) px")
                     LabeledContent("Opacity", value: brush.opacity.formatted(Self.percent))
-                    LabeledContent("Spacing", value: brush.spacing.formatted(Self.percent))
+                    switch brush.spacing {
+                    case .relative(let share):
+                        LabeledContent("Spacing", value: share.formatted(Self.percent))
+                    case .auto(let coefficient):
+                        LabeledContent("Spacing", value: "Auto \(coefficient.formatted(Self.decimal))")
+                    }
                     LabeledContent("Shape", value: brush.tip.shape == .rectangle ? "Rectangle" : "Ellipse")
                     LabeledContent("Ratio", value: brush.tip.ratio.formatted(Self.decimal))
                     LabeledContent("Angle", value: Measurement(value: Double(brush.tip.angle), unit: UnitAngle.radians)

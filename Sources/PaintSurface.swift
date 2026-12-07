@@ -57,8 +57,8 @@ final class PaintSurface {
         /// bounds of the dabs stamped since the surface was last redrawn
         var pending: CGRect = .null
         var last: StrokeSample
-        /// Distance along the path until the next dab is due.
-        var untilNextDab: CGFloat
+        /// where the next dab is due
+        var dabs = DabWalk()
     }
 
     /// paints at the image depth and in its colour space
@@ -109,9 +109,8 @@ final class PaintSurface {
                             color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
                             opacity: Float(brush.opacity * components[3]),
                             erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
-                            last: sample, untilNextDab: 0)
+                            last: sample)
         stamp(sample, stroke: &stroke)
-        stroke.untilNextDab = step(for: sample.pressure, brush: brush)
         redraw(&stroke)
         self.stroke = stroke
     }
@@ -262,38 +261,27 @@ final class PaintSurface {
 
     // MARK: Dabs
 
-    /// Places dabs every `spacing × diameter` px along the segment,
-    /// carrying leftover distance so density doesn't depend on event rate.
+    /// stamps the dabs due along the segment
     private func walk(from a: StrokeSample, to b: StrokeSample, stroke: inout Stroke) {
-        let dx = b.point.x - a.point.x, dy = b.point.y - a.point.y
-        let length = (dx * dx + dy * dy).squareRoot()
-        guard length > 0 else { return }
-
-        var travelled = stroke.untilNextDab
-        while travelled <= length {
-            let t = travelled / length
+        var from = a
+        while let share = stroke.dabs.next(from: from.point, to: b.point) {
             let dab = StrokeSample(
-                point: CGPoint(x: a.point.x + dx * t, y: a.point.y + dy * t),
-                pressure: a.pressure + (b.pressure - a.pressure) * t)
+                point: CGPoint(x: from.point.x + (b.point.x - from.point.x) * share,
+                               y: from.point.y + (b.point.y - from.point.y) * share),
+                pressure: from.pressure + (b.pressure - from.pressure) * share)
             stamp(dab, stroke: &stroke)
-            travelled += step(for: dab.pressure, brush: stroke.brush)
+            from = dab
         }
-        stroke.untilNextDab = travelled - length
     }
 
-    private func step(for pressure: CGFloat, brush: Brush) -> CGFloat {
-        max(brush.spacing * diameter(for: pressure, brush: brush), 1)
-    }
-
-    private func diameter(for pressure: CGFloat, brush: Brush) -> CGFloat {
-        max(brush.diameter * brush.sizeCurve(pressure), 1)
-    }
-
+    /// stamps one dab and sets the distances to the next from its size
     private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
         let brush = stroke.brush
+        let diameter = max(brush.diameter * brush.sizeCurve(sample.pressure), 1)
+        stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
         let opacity = brush.opacityCurve(sample.pressure)
         guard opacity > 0 else { return }
-        let mask = DabMask(tip: brush.tip, diameter: diameter(for: sample.pressure, brush: brush),
+        let mask = DabMask(tip: brush.tip, diameter: diameter,
                            center: sample.point, seed: .random(in: .min ... .max))
         Self.buffer.stamp(mask, opacity: opacity, flow: 1)
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
