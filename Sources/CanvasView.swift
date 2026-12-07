@@ -313,7 +313,7 @@ struct CanvasView: View {
 
     private var fitButton: some View {
         Button("Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") {
-            withAnimation(.snappy) { transform = ViewTransform() }
+            transform = ViewTransform()
         }
     }
 
