@@ -34,3 +34,43 @@ private func curve(from start: CGFloat, to end: CGFloat) -> Curve {
         #expect(range.contains(strong.scale(for: input)))
     }
 }
+
+/// direction on screen of the width of a tip turned by `turn`
+private func widthAxis(_ turn: CGFloat) -> CGVector {
+    CGVector(dx: cos(turn), dy: -sin(turn))
+}
+
+/// radians clockwise on screen from `a` to `b`
+private func swing(from a: CGVector, to b: CGVector) -> CGFloat {
+    atan2(a.dx * b.dy - a.dy * b.dx, a.dx * b.dx + a.dy * b.dy)
+}
+
+@Test func swingingThePencilTurnsTheDabByTheSameAngle() {
+    let option = DabOption(sensors: [SensorCurve(.tiltDirection)])
+    let leans = stride(from: CGFloat(0), to: 2 * .pi, by: .pi / 8).map { CGVector(dx: cos($0), dy: sin($0)) }
+    for (a, b) in zip(leans, leans.dropFirst()) {
+        let turnA = option.turn(for: DabInput(pressure: 1, tilt: a), canvasRotation: 0)
+        let turnB = option.turn(for: DabInput(pressure: 1, tilt: b), canvasRotation: 0)
+        #expect(abs(swing(from: widthAxis(turnA), to: widthAxis(turnB)) - swing(from: a, to: b)) < 1e-6)
+    }
+}
+
+@Test func uprightPencilTurnsTheDabLikeOneLeaningRight() {
+    let option = DabOption(sensors: [SensorCurve(.tiltDirection)])
+    let upright = option.turn(for: DabInput(pressure: 1), canvasRotation: 0)
+    let right = option.turn(for: DabInput(pressure: 1, tilt: CGVector(dx: 1, dy: 0)), canvasRotation: 0)
+    #expect(upright == right)
+}
+
+@Test func turningTheCanvasTurnsTheDabBackOnScreen() {
+    let option = DabOption(sensors: [SensorCurve(.tiltDirection)])
+    let input = DabInput(pressure: 1, tilt: CGVector(dx: 1, dy: 2))
+    let level = widthAxis(option.turn(for: input, canvasRotation: 0))
+    for rotation in stride(from: -CGFloat.pi, through: .pi, by: .pi / 8) {
+        let onCanvas = widthAxis(option.turn(for: input, canvasRotation: rotation))
+        // the canvas carries the dab clockwise by its rotation
+        let onScreen = CGVector(dx: cos(rotation) * onCanvas.dx - sin(rotation) * onCanvas.dy,
+                                dy: sin(rotation) * onCanvas.dx + cos(rotation) * onCanvas.dy)
+        #expect(abs(swing(from: level, to: onScreen)) < 1e-6)
+    }
+}

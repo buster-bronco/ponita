@@ -34,6 +34,8 @@ struct Brush: Sendable, Identifiable {
     var dabOpacity: DabOption
     /// share of the way each dab takes a pixel toward its opacity
     var flow: DabOption
+    /// each dab's turn on top of the tip's angle; nil when the preset has it off
+    var rotation: DabOption? = nil
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset

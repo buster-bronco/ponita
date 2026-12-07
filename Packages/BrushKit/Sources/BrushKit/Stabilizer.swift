@@ -6,12 +6,15 @@ public struct PenSample: Sendable, Equatable {
     public var point: CGPoint
     /// 0…1
     public var pressure: CGFloat
+    /// degrees the pencil leans from upright, toward the screen's right and toward its bottom
+    public var tilt: CGVector
     /// seconds on the touch clock
     public var time: TimeInterval
 
-    public init(point: CGPoint, pressure: CGFloat, time: TimeInterval) {
+    public init(point: CGPoint, pressure: CGFloat, tilt: CGVector = .zero, time: TimeInterval) {
         self.point = point
         self.pressure = pressure
+        self.tilt = tilt
         self.time = time
     }
 }
@@ -57,6 +60,8 @@ public struct Stabilizer: Sendable {
                 point: CGPoint(x: last.point.x + (sample.point.x - last.point.x) * t,
                                y: last.point.y + (sample.point.y - last.point.y) * t),
                 pressure: last.pressure + (sample.pressure - last.pressure) * t,
+                tilt: CGVector(dx: last.tilt.dx + (sample.tilt.dx - last.tilt.dx) * t,
+                               dy: last.tilt.dy + (sample.tilt.dy - last.tilt.dy) * t),
                 time: 0)))
         }
         return smoothed
@@ -87,7 +92,7 @@ public struct Stabilizer: Sendable {
     /// the line has caught up with the pen
     private var settled: Bool {
         guard let pen else { return true }
-        return recent.allSatisfy { $0.point == pen.point && $0.pressure == pen.pressure }
+        return recent.allSatisfy { $0.point == pen.point && $0.pressure == pen.pressure && $0.tilt == pen.tilt }
     }
 
     /// moves one tick on with the pen at `reading`, returning the average of the window
@@ -95,13 +100,16 @@ public struct Stabilizer: Sendable {
         clock += Self.tick
         recent.removeFirst()
         recent.append(reading)
-        var x: CGFloat = 0, y: CGFloat = 0, pressure: CGFloat = 0
+        var x: CGFloat = 0, y: CGFloat = 0, pressure: CGFloat = 0, tiltX: CGFloat = 0, tiltY: CGFloat = 0
         for sample in recent {
             x += sample.point.x
             y += sample.point.y
             pressure += sample.pressure
+            tiltX += sample.tilt.dx
+            tiltY += sample.tilt.dy
         }
         let n = CGFloat(count)
-        return PenSample(point: CGPoint(x: x / n, y: y / n), pressure: pressure / n, time: clock)
+        return PenSample(point: CGPoint(x: x / n, y: y / n), pressure: pressure / n,
+                         tilt: CGVector(dx: tiltX / n, dy: tiltY / n), time: clock)
     }
 }

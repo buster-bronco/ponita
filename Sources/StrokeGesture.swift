@@ -96,7 +96,10 @@ final class StrokeRecognizer: UIGestureRecognizer {
         let touches = event.coalescedTouches(for: touch) ?? [touch]
         for t in touches {
             let pressure = t.maximumPossibleForce > 0 ? t.force / t.maximumPossibleForce : 1
-            pending += stabilizer.feed(PenSample(point: t.location(in: nil), pressure: min(max(pressure, 0), 1),
+            let lean = (.pi / 2 - t.altitudeAngle) * 180 / .pi
+            let azimuth = t.azimuthAngle(in: nil)
+            pending += stabilizer.feed(PenSample(point: t.preciseLocation(in: nil), pressure: min(max(pressure, 0), 1),
+                                                 tilt: CGVector(dx: lean * cos(azimuth), dy: lean * sin(azimuth)),
                                                  time: t.timestamp))
         }
         touched = true
@@ -126,7 +129,7 @@ struct StrokeGesture: UIGestureRecognizerRepresentable {
     func handleUIGestureRecognizerAction(_ recognizer: StrokeRecognizer, context: Context) {
         let samples = recognizer.takeSamples().map {
             StrokeSample(point: toPixels(context.converter.convert(globalPoint: $0.point, to: .local)),
-                         pressure: $0.pressure)
+                         pressure: $0.pressure, tilt: $0.tilt)
         }
         switch recognizer.state {
         case .began:

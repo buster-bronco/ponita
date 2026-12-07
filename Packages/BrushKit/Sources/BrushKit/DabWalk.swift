@@ -27,6 +27,8 @@ public enum DabSpacing: Sendable, Equatable {
 public struct DabWalk: Sendable {
     /// distance to the next dab along each axis
     public var distances: CGSize
+    /// radians the dab is turned on top of its tip's own angle
+    public var turn: CGFloat = 0
     /// path covered along each axis since the last dab
     private var travel = CGSize.zero
     /// path length since the last dab
@@ -41,9 +43,11 @@ public struct DabWalk: Sendable {
 
     /// share of the way from `start` to `end` where the next dab lands, or nil when the segment ends first
     public mutating func next(from start: CGPoint, to end: CGPoint) -> CGFloat? {
-        let across = abs(end.x - start.x), down = abs(end.y - start.y)
-        let segment = (across * across + down * down).squareRoot()
+        let x = end.x - start.x, y = end.y - start.y
+        let segment = (x * x + y * y).squareRoot()
         guard segment > 0 else { return nil }
+        // the segment along the turned dab's width and height
+        let across = abs(cos(turn) * x - sin(turn) * y), down = abs(sin(turn) * x + cos(turn) * y)
         let reachX = max(distances.width, Self.smallestDistance), reachY = max(distances.height, Self.smallestDistance)
 
         var share: CGFloat = 0

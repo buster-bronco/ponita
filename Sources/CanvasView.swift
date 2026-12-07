@@ -373,7 +373,8 @@ struct CanvasView: View {
                     let target = document.strokeTarget()
                     strokeTarget = target?.surface
                     strokeKeyEdit = target?.keyEdit
-                    strokeTarget?.begin(at: sample, brush: brush, color: colors.wrappedValue.foreground.cgColor,
+                    strokeTarget?.begin(at: sample, brush: brush, canvasRotation: transform.angle.radians,
+                                        color: colors.wrappedValue.foreground.cgColor,
                                         erasing: erasing || brush.compositeOp == "erase",
                                         alphaLocked: document.stack.alphaLocked(document.selection),
                                         clip: document.selectionArea)

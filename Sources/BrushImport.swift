@@ -10,7 +10,7 @@ import os
 extension Brush {
     /// Options a preset can switch on that the engine ignores today, by Krita id.
     private static let ignoredOptions = [
-        "Ratio", "Rotation", "Scatter", "Spacing", "Mirror", "Softness", "Sharpness",
+        "Ratio", "Scatter", "Spacing", "Mirror", "Softness", "Sharpness",
         "Darken", "Mix", "h", "s", "v", "Rate", "Gradient",
     ]
     /// Colorsmudge-only options. Krita keeps them in presets of other engines
@@ -55,12 +55,18 @@ extension Brush {
             lost.append("no brush_definition")
         }
 
-        let size = Self.option(preset.curveOption("Size"), alwaysOn: false, lost: &lost)
+        let size = Self.option(preset.curveOption("Size"), lost: &lost) ?? DabOption()
         let opacityOption = preset.curveOption("Opacity")
-        var dabOpacity = Self.option(opacityOption, alwaysOn: true, lost: &lost)
+        var dabOpacity = Self.option(opacityOption, alwaysOn: true, lost: &lost) ?? DabOption()
         // the whole stroke carries opacity's strength
         dabOpacity.strength = 1
-        let flow = Self.option(preset.curveOption("Flow"), alwaysOn: true, lost: &lost)
+        let flow = Self.option(preset.curveOption("Flow"), alwaysOn: true, lost: &lost) ?? DabOption()
+        let rotationOption = preset.curveOption("Rotation")
+        var rotation = Self.option(rotationOption, lost: &lost)
+        // a rotation that follows only sensors the engine lacks stays off
+        if let rotationOption, rotationOption.useCurve, !rotationOption.sensors.isEmpty, rotation?.sensors.isEmpty == true {
+            rotation = nil
+        }
 
         let engineOptions = Self.ignoredOptions + (preset.paintop == "colorsmudge" ? Self.smudgeOptions : [])
         for id in engineOptions {
@@ -88,21 +94,26 @@ extension Brush {
             opacity: opacityOption?.strength ?? 1,
             dabOpacity: dabOpacity,
             flow: flow,
+            rotation: rotation,
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))
     }
 
-    /// a preset option with the sensors the engine has; `alwaysOn` options (Opacity, Flow) have no switch in the pixel engine
-    private static func option(_ option: CurveOption?, alwaysOn: Bool, lost: inout [String]) -> DabOption {
-        guard let option, alwaysOn || option.isChecked == true else { return DabOption() }
+    /// sensors the engine has, by Krita id
+    private static let sensors: [String: Sensor] = ["pressure": .pressure, "ascension": .tiltDirection]
+
+    /// a preset option with the sensors the engine has, nil when it is switched off;
+    /// `alwaysOn` options (Opacity, Flow) have no switch in the pixel engine
+    private static func option(_ option: CurveOption?, alwaysOn: Bool = false, lost: inout [String]) -> DabOption? {
+        guard let option, alwaysOn || option.isChecked == true else { return nil }
         var sensors: [SensorCurve] = []
         for sensor in option.useCurve ? option.sensors : [] {
-            guard sensor.id == "pressure" else {
+            guard let known = Self.sensors[sensor.id] else {
                 lost.append("\(option.id) from \(sensor.id)")
                 continue
             }
-            sensors.append(SensorCurve(.pressure, curve: Curve(
+            sensors.append(SensorCurve(known, curve: Curve(
                 points: option.curve(for: sensor).points.map { CGPoint(x: $0.x, y: $0.y) })))
         }
         return DabOption(strength: option.strength, sensors: sensors)

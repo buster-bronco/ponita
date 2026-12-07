@@ -50,3 +50,17 @@ func pathGivesTheSameDabsInOneSegmentOrMany(distances: CGSize) {
     #expect(auto.distances(for: big).width > auto.distances(for: small).width)
     #expect(auto.distances(for: big).width < 2 * auto.distances(for: small).width)
 }
+
+@Test func quarterTurnSwapsWhichPathGetsMoreDabs() {
+    func count(to end: CGPoint) -> Int {
+        var walk = DabWalk(distances: CGSize(width: 8, height: 2))
+        walk.turn = .pi / 2
+        var count = 0, from = CGPoint.zero
+        while let share = walk.next(from: from, to: end) {
+            count += 1
+            from = CGPoint(x: from.x + (end.x - from.x) * share, y: from.y + (end.y - from.y) * share)
+        }
+        return count
+    }
+    #expect(count(to: CGPoint(x: length, y: 0)) > count(to: CGPoint(x: 0, y: length)))
+}

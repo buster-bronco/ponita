@@ -9,6 +9,8 @@ struct StrokeSample {
     var point: CGPoint
     /// 0…1
     var pressure: CGFloat
+    /// degrees the pencil leans from upright, toward the screen's right and toward its bottom
+    var tilt: CGVector
 }
 
 /// A rectangle of a surface's pixels, rows top to bottom, in the surface's own format
@@ -43,6 +45,8 @@ final class PaintSurface {
 
     private struct Stroke {
         let brush: Brush
+        /// radians the canvas is shown turned, clockwise
+        let canvasRotation: CGFloat
         /// red, green and blue in the surface's colour space
         let color: SIMD3<Float>
         /// the brush's opacity times the colour's alpha
@@ -91,8 +95,9 @@ final class PaintSurface {
 
     // MARK: Stroke API
 
-    func begin(at sample: StrokeSample, brush: Brush, color: CGColor, erasing: Bool, alphaLocked: Bool = false,
-               clip: CGPath? = nil) {
+    /// `canvasRotation` is the radians the canvas is shown turned, clockwise
+    func begin(at sample: StrokeSample, brush: Brush, canvasRotation: CGFloat, color: CGColor, erasing: Bool,
+               alphaLocked: Bool = false, clip: CGPath? = nil) {
         // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
         guard !(erasing && alphaLocked),
               let color = stored(color).converted(to: format.space, intent: .defaultIntent, options: nil),
@@ -105,7 +110,7 @@ final class PaintSurface {
         } else {
             Self.buffer = StrokeBuffer(width: width, height: height)
         }
-        var stroke = Stroke(brush: brush,
+        var stroke = Stroke(brush: brush, canvasRotation: canvasRotation,
                             color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
                             opacity: Float(brush.opacity * components[3]),
                             erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
@@ -268,7 +273,9 @@ final class PaintSurface {
             let dab = StrokeSample(
                 point: CGPoint(x: from.point.x + (b.point.x - from.point.x) * share,
                                y: from.point.y + (b.point.y - from.point.y) * share),
-                pressure: from.pressure + (b.pressure - from.pressure) * share)
+                pressure: from.pressure + (b.pressure - from.pressure) * share,
+                tilt: CGVector(dx: from.tilt.dx + (b.tilt.dx - from.tilt.dx) * share,
+                               dy: from.tilt.dy + (b.tilt.dy - from.tilt.dy) * share))
             stamp(dab, stroke: &stroke)
             from = dab
         }
@@ -277,16 +284,20 @@ final class PaintSurface {
     /// stamps one dab and sets the distances to the next from its size
     private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
         let brush = stroke.brush
-        let input = DabInput(pressure: sample.pressure)
+        let input = DabInput(pressure: sample.pressure, tilt: sample.tilt)
         let diameter = brush.diameter * brush.size.scale(for: input)
         guard min(diameter, diameter * brush.tip.ratio) >= AutoTip.smallestSide else {
             stroke.dabs.distances = .zero
             return
         }
+        let turn = brush.rotation?.turn(for: input, canvasRotation: stroke.canvasRotation) ?? stroke.canvasRotation
         stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
+        stroke.dabs.turn = turn
         let opacity = brush.dabOpacity.scale(for: input)
         guard opacity > 0 else { return }
-        let mask = DabMask(tip: brush.tip, diameter: diameter,
+        var tip = brush.tip
+        tip.angle += turn
+        let mask = DabMask(tip: tip, diameter: diameter,
                            center: sample.point, seed: .random(in: .min ... .max))
         Self.buffer.stamp(mask, opacity: opacity, flow: brush.flow.scale(for: input))
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))

@@ -36,6 +36,14 @@ struct BrushDetail: View {
                     LabeledContent("Ratio", value: brush.tip.ratio.formatted(Self.decimal))
                     LabeledContent("Angle", value: Measurement(value: Double(brush.tip.angle), unit: UnitAngle.radians)
                         .converted(to: .degrees).formatted(Self.degrees))
+                    LabeledContent("Rotation", value: brush.rotation.map { rotation in
+                        rotation.sensors.isEmpty ? "Fixed" : rotation.sensors.map {
+                            switch $0.sensor {
+                            case .pressure: "Pressure"
+                            case .tiltDirection: "Tilt Direction"
+                            }
+                        }.joined(separator: ", ")
+                    } ?? "Off")
                     LabeledContent("Density", value: brush.tip.density.formatted(Self.percent))
                     let fade = brush.tip.horizontalFade == brush.tip.verticalFade
                         ? brush.tip.horizontalFade.formatted(Self.percent)
