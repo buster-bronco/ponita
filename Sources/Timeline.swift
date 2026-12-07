@@ -115,25 +115,7 @@ struct FramesPanel: View {
         }
         .padding(.vertical)
         .tint(.primary)
-        .overlay(alignment: .bottom) {
-            if let toast {
-                Label(toast, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, 6)
-                    .transition(.opacity)
-                    .onTapGesture { self.toast = nil }
-            }
-        }
-        .animation(.default, value: toast)
-        .task(id: toast) {
-            guard let toast else { return }
-            AccessibilityNotification.Announcement(toast).post()
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            self.toast = nil
-        }
+        .toast($toast, systemImage: "exclamationmark.triangle")
         .task(id: playing) {
             guard playing, let animation = document.stack.animation else { return }
             let range = animation.range

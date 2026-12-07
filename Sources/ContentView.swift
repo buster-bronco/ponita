@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var creating = false
     @State private var renaming: URL?
     @State private var deleting: URL?
+    @State private var toast: String?
     @State private var failure: (title: String, message: String)?
     @State private var ops = FileOps()
     @State private var cache = CanvasCache()
@@ -76,8 +77,10 @@ struct ContentView: View {
                    presenting: deleting) { url in
                 Button("Delete", role: .destructive) {
                     Task {
-                        await change("Deleting…", failing: "Couldn’t delete") { try Library.documents.trash(url) }
-                        cache.removed(url)
+                        if await change("Deleting…", failing: "Couldn’t delete", { try Library.documents.trash(url) }) {
+                            cache.removed(url)
+                            toast = "Moved to Recently Deleted in the Files app"
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -88,6 +91,7 @@ struct ContentView: View {
         }
         .environment(ops)
         .environment(cache)
+        .toast($toast, systemImage: "trash", font: .body)
         .overlay { FileOpsModal(title: ops.busy) }
         .task { reload() }
         .onChange(of: path) { if path.isEmpty { reload() } }
@@ -112,13 +116,17 @@ struct ContentView: View {
     }
 
     /// runs a file change behind the modal, then reloads; a failure shows under `title`
-    private func change(_ busy: String, failing title: String, _ op: @escaping @Sendable () throws -> Void) async {
+    @discardableResult
+    private func change(_ busy: String, failing title: String,
+                        _ op: @escaping @Sendable () throws -> Void) async -> Bool {
+        defer { reload() }
         do {
             try await ops.run(busy) { try await Task.detached(operation: op).value }
+            return true
         } catch {
             failure = (title, error.localizedDescription)
+            return false
         }
-        reload()
     }
 
     private func reload() {
