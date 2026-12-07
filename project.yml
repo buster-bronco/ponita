@@ -11,6 +11,8 @@ packages:
     path: Packages/FillKit
   BrushKit:
     path: Packages/BrushKit
+  LibraryKit:
+    path: Packages/LibraryKit
 
 targets:
   Ponita:
@@ -25,6 +27,7 @@ targets:
       - package: KraKit
       - package: FillKit
       - package: BrushKit
+      - package: LibraryKit
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad

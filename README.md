@@ -9,6 +9,7 @@ Ponita is an independent project for myself. It is not affiliated with the Krita
 - `Sources/` — app (SwiftUI)
 - `Packages/KraKit/` — `.kra` read/write
 - `Packages/FillKit/` — fill tool
+- `Packages/LibraryKit/` — file names in the library folder
 - `Resources/Brushes/` — bundled brush presets
 - `project.yml` — XcodeGen spec; the `.xcodeproj` is generated
 

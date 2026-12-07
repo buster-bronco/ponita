@@ -1,5 +1,6 @@
 import SwiftUI
 import KraKit
+import LibraryKit
 
 /// Library list
 /// nav between all cannvases
@@ -43,7 +44,7 @@ struct ContentView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.kra],
                           allowsMultipleSelection: true) { result in
                 do {
-                    for url in try result.get() { try Library.importFile(url) }
+                    for url in try result.get() { try Library.documents.importFile(url) }
                 } catch {
                     failure = ("Import failed", error.localizedDescription)
                 }
@@ -76,7 +77,7 @@ struct ContentView: View {
         do {
             let url = try await ops.run("Creating…") {
                 // numbered when the name was taken since the sheet checked it
-                let url = Library.uniqueURL(for: name + ".kra")
+                let url = Library.documents.uniqueURL(for: name + ".kra")
                 try await Task.detached { try KraArchive.create(blank, named: name, at: url) }.value
                 return url
             }
@@ -88,6 +89,6 @@ struct ContentView: View {
     }
 
     private func reload() {
-        files = Library.files()
+        files = Library.documents.files()
     }
 }

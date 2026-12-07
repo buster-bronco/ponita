@@ -1,4 +1,5 @@
 import SwiftUI
+import LibraryKit
 
 extension View {
     /// rename dialog for the file in `url`; `renamed` gets the old and new urls
@@ -17,7 +18,7 @@ private struct Renaming: ViewModifier {
     @State private var failure: String?
 
     func body(content: Content) -> some View {
-        let problem = Library.problem(with: name, replacing: url)
+        let problem = Library.documents.problem(with: name, replacing: url)
         content
             .onChange(of: url) {
                 if let url { name = url.deletingPathExtension().lastPathComponent }
@@ -43,7 +44,7 @@ private struct Renaming: ViewModifier {
     private func rename(_ url: URL) async {
         let name = name.trimmingCharacters(in: .whitespaces)
         do {
-            let new = try await ops.run("Renaming…") { try Library.rename(url, to: name) }
+            let new = try await ops.run("Renaming…") { try Library.documents.rename(url, to: name) }
             cache.moved(from: url, to: new)
             renamed(url, new)
         } catch {

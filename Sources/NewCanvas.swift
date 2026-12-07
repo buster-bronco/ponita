@@ -1,5 +1,6 @@
 import SwiftUI
 import KraKit
+import LibraryKit
 
 /// settings for a new canvas; `create` gets them with the file name once they're all usable
 struct NewCanvasSheet: View {
@@ -36,7 +37,7 @@ struct NewCanvasSheet: View {
     let create: (KraBlank, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var name = Library.uniqueURL(for: "Untitled.kra").deletingPathExtension().lastPathComponent
+    @State private var name = Library.documents.uniqueURL(for: "Untitled.kra").deletingPathExtension().lastPathComponent
     @State private var width = String(initial.width)
     @State private var height = String(initial.height)
     @State private var resolution = String(initial.resolution)
@@ -188,7 +189,7 @@ struct NewCanvasSheet: View {
     }
 
     private var nameProblem: String? {
-        Library.problem(with: name)?.message(for: name)
+        Library.documents.problem(with: name)?.message(for: name)
     }
 
     private var sizeProblem: String? {
