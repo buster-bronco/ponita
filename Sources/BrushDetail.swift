@@ -32,8 +32,13 @@ struct BrushDetail: View {
                     case .auto(let coefficient):
                         LabeledContent("Spacing", value: "Auto \(coefficient.formatted(Self.decimal))")
                     }
-                    LabeledContent("Shape", value: brush.tip.shape == .rectangle ? "Rectangle" : "Ellipse")
-                    LabeledContent("Ratio", value: brush.tip.ratio.formatted(Self.decimal))
+                    switch brush.tip {
+                    case .auto(let tip):
+                        LabeledContent("Shape", value: tip.shape == .rectangle ? "Rectangle" : "Ellipse")
+                        LabeledContent("Ratio", value: tip.ratio.formatted(Self.decimal))
+                    case .image(let tip):
+                        LabeledContent("Picture", value: "\(tip.width) × \(tip.height) px")
+                    }
                     LabeledContent("Angle", value: Measurement(value: Double(brush.tip.angle), unit: UnitAngle.radians)
                         .converted(to: .degrees).formatted(Self.degrees))
                     LabeledContent("Rotation", value: brush.rotation.map { rotation in
@@ -45,21 +50,23 @@ struct BrushDetail: View {
                         }.joined(separator: ", ")
                     } ?? "Off")
                     LabeledContent("Scatter", value: brush.scatter?.strength.formatted(Self.percent) ?? "Off")
-                    LabeledContent("Density", value: brush.tip.density.formatted(Self.percent))
-                    let fade = brush.tip.horizontalFade == brush.tip.verticalFade
-                        ? brush.tip.horizontalFade.formatted(Self.percent)
-                        : "\(brush.tip.horizontalFade.formatted(Self.percent)) / \(brush.tip.verticalFade.formatted(Self.percent))"
-                    switch brush.tip.falloff {
-                    case .plain:
-                        LabeledContent("Falloff", value: "Default")
-                        LabeledContent("Fade", value: fade)
-                    case .gauss:
-                        LabeledContent("Falloff", value: "Gauss")
-                        LabeledContent("Fade", value: fade)
-                    case .curve:
-                        LabeledContent("Falloff", value: "Soft")
+                    if case .auto(let tip) = brush.tip {
+                        LabeledContent("Density", value: tip.density.formatted(Self.percent))
+                        let fade = tip.horizontalFade == tip.verticalFade
+                            ? tip.horizontalFade.formatted(Self.percent)
+                            : "\(tip.horizontalFade.formatted(Self.percent)) / \(tip.verticalFade.formatted(Self.percent))"
+                        switch tip.falloff {
+                        case .plain:
+                            LabeledContent("Falloff", value: "Default")
+                            LabeledContent("Fade", value: fade)
+                        case .gauss:
+                            LabeledContent("Falloff", value: "Gauss")
+                            LabeledContent("Fade", value: fade)
+                        case .curve:
+                            LabeledContent("Falloff", value: "Soft")
+                        }
+                        LabeledContent("Antialiasing", value: tip.antialiased ? "On" : "Off")
                     }
-                    LabeledContent("Antialiasing", value: brush.tip.antialiased ? "On" : "Off")
                 }
                 Section("Pressure") {
                     CurveGraph(title: "Size", option: brush.size)

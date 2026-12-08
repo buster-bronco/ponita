@@ -218,4 +218,61 @@ public struct DabMask: Sendable {
         self.height = height
         self.coverage = coverage
     }
+
+    /// the picture with its longer side `diameter` pixels; `center` is in canvas points and may fall between pixels
+    public init(tip: ImageTip, diameter: CGFloat, center: CGPoint) {
+        let scale = Double(tip.scale(diameter: diameter))
+        let centerX = Double(center.x), centerY = Double(center.y)
+        guard !tip.levels.isEmpty, scale > 0, scale.isFinite, centerX.isFinite, centerY.isFinite else {
+            x = 0
+            y = 0
+            width = 0
+            height = 0
+            coverage = []
+            return
+        }
+        // the smallest copy still at least as big as the dab
+        let halvings = scale < 1 ? Int(-log2(scale)) : 0
+        let level = tip.levels[min(halvings, tip.levels.count - 1)]
+        // level pixels per canvas pixel
+        let perPixelX = Double(level.width) / (Double(tip.width) * scale)
+        let perPixelY = Double(level.height) / (Double(tip.height) * scale)
+        // bilinear sampling reaches half a level pixel past the picture's edge
+        let turned = tip.turnedSize(diameter: diameter)
+        let reachX = Double(turned.width) / 2 + 0.5 / min(perPixelX, perPixelY)
+        let reachY = Double(turned.height) / 2 + 0.5 / min(perPixelX, perPixelY)
+        let left = Int((centerX - reachX).rounded(.down)), top = Int((centerY - reachY).rounded(.down))
+        let width = Int((centerX + reachX).rounded(.up)) - left
+        let height = Int((centerY + reachY).rounded(.up)) - top
+        let cosine = cos(Double(tip.angle)), sine = sin(Double(tip.angle))
+        let middleX = Double(level.width) / 2 - 0.5, middleY = Double(level.height) / 2 - 0.5
+
+        var coverage = [Float](repeating: 0, count: width * height)
+        level.coverage.withUnsafeBufferPointer { picture in
+            // the level's pixel at a column and row, empty outside it
+            func pixel(_ column: Int, _ row: Int) -> Double {
+                guard column >= 0, row >= 0, column < level.width, row < level.height else { return 0 }
+                return Double(picture[row * level.width + column])
+            }
+            for row in 0..<height {
+                let dy = Double(top + row) + 0.5 - centerY
+                for column in 0..<width {
+                    let dx = Double(left + column) + 0.5 - centerX
+                    let across = (cosine * dx - sine * dy) * perPixelX + middleX
+                    let down = (sine * dx + cosine * dy) * perPixelY + middleY
+                    guard across > -1, down > -1, across < Double(level.width), down < Double(level.height) else { continue }
+                    let wholeX = Int(across.rounded(.down)), wholeY = Int(down.rounded(.down))
+                    let partX = across - Double(wholeX), partY = down - Double(wholeY)
+                    let upper = pixel(wholeX, wholeY) * (1 - partX) + pixel(wholeX + 1, wholeY) * partX
+                    let lower = pixel(wholeX, wholeY + 1) * (1 - partX) + pixel(wholeX + 1, wholeY + 1) * partX
+                    coverage[row * width + column] = Float(upper * (1 - partY) + lower * partY)
+                }
+            }
+        }
+        x = left
+        y = top
+        self.width = width
+        self.height = height
+        self.coverage = coverage
+    }
 }

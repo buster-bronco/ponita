@@ -286,7 +286,7 @@ final class PaintSurface {
         let brush = stroke.brush
         let input = DabInput(pressure: sample.pressure, tilt: sample.tilt)
         let diameter = brush.diameter * brush.size.scale(for: input)
-        guard min(diameter, diameter * brush.tip.ratio) >= AutoTip.smallestSide else {
+        guard brush.tip.shorterSide(diameter: diameter) >= AutoTip.smallestSide else {
             stroke.dabs.distances = .zero
             return
         }
@@ -304,7 +304,10 @@ final class PaintSurface {
         }
         let opacity = brush.dabOpacity.scale(for: input)
         guard opacity > 0 else { return }
-        let mask = DabMask(tip: tip, diameter: diameter, center: center, seed: .random(in: .min ... .max))
+        let mask = switch tip {
+        case .auto(let tip): DabMask(tip: tip, diameter: diameter, center: center, seed: .random(in: .min ... .max))
+        case .image(let tip): DabMask(tip: tip, diameter: diameter, center: center)
+        }
         Self.buffer.stamp(mask, opacity: opacity, flow: brush.flow.scale(for: input))
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))
     }

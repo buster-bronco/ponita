@@ -27,7 +27,7 @@ extension Brush {
 
         // Tip
         var diameter: CGFloat = 20
-        var autoTip = Brush.fallback.tip
+        var brushTip = Brush.fallback.tip
         let tip = preset.brushTip
         switch tip?.shape {
         case .auto(let mask):
@@ -38,17 +38,42 @@ extension Brush {
             default: .plain
             }
             let rectangle = mask.shape == "rect"
-            autoTip = AutoTip(shape: rectangle && falloff == .plain ? .rectangle : .ellipse, falloff: falloff,
-                              horizontalFade: mask.horizontalFade, verticalFade: mask.verticalFade,
-                              antialiased: mask.antialiasEdges, ratio: mask.ratio,
-                              angle: tip?.angle ?? 0, density: tip?.density ?? 1)
+            brushTip = .auto(AutoTip(shape: rectangle && falloff == .plain ? .rectangle : .ellipse, falloff: falloff,
+                                     horizontalFade: mask.horizontalFade, verticalFade: mask.verticalFade,
+                                     antialiased: mask.antialiasEdges, ratio: mask.ratio,
+                                     angle: tip?.angle ?? 0, density: tip?.density ?? 1))
             if rectangle, falloff != .plain { lost.append("rectangle tip with \(mask.falloff) falloff, drawn as an ellipse") }
             if mask.spikes != 2 { lost.append("tip spikes \(mask.spikes)") }
             if let tip, tip.randomness != 0 { lost.append("tip randomness \(tip.randomness)") }
-        case .image(let filename, let scale, _):
-            let side = preset.tipImage(in: bundle).flatMap(Self.pixelSize).map { max($0.width, $0.height) } ?? 20
-            diameter = side * scale
-            lost.append("image tip \(filename), drawn as a round tip")
+        case .image(let filename, let scale, let colorAsMask):
+            guard let data = preset.tipImage(in: bundle),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let picture = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let context = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8,
+                                          bytesPerRow: picture.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let bytes = context.data
+            else {
+                diameter = 20 * scale
+                lost.append("image tip \(filename), drawn as a round tip")
+                break
+            }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+            let pixels = UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self),
+                                             count: picture.width * picture.height * 4)
+            var coverage = [Float](repeating: 0, count: picture.width * picture.height)
+            var hasColour = false
+            for index in coverage.indices {
+                let red = pixels[index * 4], green = pixels[index * 4 + 1], blue = pixels[index * 4 + 2]
+                let alpha = pixels[index * 4 + 3]
+                // darkness of the premultiplied pixel
+                coverage[index] = Float(alpha - min(red, alpha)) / Float(UInt8.max)
+                if red != green || green != blue { hasColour = true }
+            }
+            diameter = CGFloat(max(picture.width, picture.height)) * scale
+            brushTip = .image(ImageTip(width: picture.width, height: picture.height, coverage: coverage,
+                                       angle: tip?.angle ?? 0))
+            if hasColour, !colorAsMask { lost.append("tip picture has colour, painted as a mask") }
         case .unsupported(let type):
             lost.append("tip type \(type)")
         case nil:
@@ -98,7 +123,7 @@ extension Brush {
             diameter: max(diameter, 1),
             spacing: tip.map { $0.useAutoSpacing ? .auto(coefficient: $0.autoSpacingCoeff) : .relative($0.spacing) }
                 ?? .relative(0.1),
-            tip: autoTip,
+            tip: brushTip,
             size: size,
             opacity: opacityOption?.strength ?? 1,
             dabOpacity: dabOpacity,
@@ -132,14 +157,6 @@ extension Brush {
         return DabOption(strength: option.strength, sensors: sensors)
     }
 
-    private static func pixelSize(_ png: Data) -> CGSize? {
-        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? Int,
-              let h = props[kCGImagePropertyPixelHeight] as? Int
-        else { return nil }
-        return CGSize(width: w, height: h)
-    }
 }
 
 /// Brushes offered in the picker: the Krita packs shipped in the app.

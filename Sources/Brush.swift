@@ -25,7 +25,7 @@ struct Brush: Sendable, Identifiable {
     /// distance between dabs
     var spacing: DabSpacing
     /// shape of one dab
-    var tip: AutoTip
+    var tip: Tip
     /// each dab's size as a share of the diameter
     var size: DabOption
     /// opacity of the whole stroke, 0…1
@@ -48,7 +48,7 @@ struct Brush: Sendable, Identifiable {
         name: "Basic Round",
         diameter: 40,
         spacing: .relative(0.2),
-        tip: AutoTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true),
+        tip: .auto(AutoTip(falloff: .plain, horizontalFade: 1, verticalFade: 1, antialiased: true)),
         size: DabOption(sensors: [SensorCurve(.pressure)]),
         opacity: 1,
         dabOpacity: DabOption(sensors: [SensorCurve(.pressure)]),
