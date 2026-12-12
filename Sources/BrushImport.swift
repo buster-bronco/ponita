@@ -98,9 +98,10 @@ extension Brush {
         if preset.double("ScatterValue") == nil, let amount = preset.double("Scattering/Amount") {
             scatter?.strength = amount
         }
-        let scatterAcross = preset.bool("Scattering/AxisX") ?? true, scatterDown = preset.bool("Scattering/AxisY") ?? true
-        if scatter != nil, scatterAcross != scatterDown { lost.append("Scatter along one axis") }
-        if !scatterAcross || !scatterDown { scatter = nil }
+        var scatterAxes: ScatterAxes = []
+        if preset.bool("Scattering/AxisX") ?? true { scatterAxes.insert(.x) }
+        if preset.bool("Scattering/AxisY") ?? true { scatterAxes.insert(.y) }
+        if scatterAxes.isEmpty { scatter = nil }
 
         let engineOptions = Self.ignoredOptions + (preset.paintop == "colorsmudge" ? Self.smudgeOptions : [])
         for id in engineOptions {
@@ -130,6 +131,7 @@ extension Brush {
             flow: flow,
             rotation: rotation,
             scatter: scatter,
+            scatterAxes: scatterAxes,
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))
@@ -137,6 +139,14 @@ extension Brush {
 
     /// sensors the engine has, by Krita id
     private static let sensors: [String: Sensor] = ["pressure": .pressure, "ascension": .tiltDirection]
+
+    /// a drawing angle sensor's settings; the fan step is stored in degrees
+    private static func drawingAngle(_ settings: [String: String]) -> DrawingAngle {
+        let fanStep = settings["fanCornersEnabled"] == "1"
+            ? settings["fanCornersStep"].flatMap(Double.init).map { CGFloat($0) * .pi / 180 } : nil
+        return DrawingAngle(offset: settings["angleOffset"].flatMap(Double.init).map { CGFloat($0) } ?? 0,
+                            locked: settings["lockedAngleMode"] == "1", fanStep: fanStep)
+    }
 
     /// the values Krita lets Scatter take
     private static let scatterRange: ClosedRange<CGFloat> = 0...5
@@ -147,7 +157,10 @@ extension Brush {
         guard let option, alwaysOn || option.isChecked == true else { return nil }
         var sensors: [SensorCurve] = []
         for sensor in option.useCurve ? option.sensors : [] {
-            guard let known = Self.sensors[sensor.id] else {
+            // the drawing angle turns dabs only
+            let drawingAngle = option.id == "Rotation" && sensor.id == "drawingangle"
+                ? Sensor.drawingAngle(Self.drawingAngle(sensor.settings)) : nil
+            guard let known = drawingAngle ?? Self.sensors[sensor.id] else {
                 lost.append("\(option.id) from \(sensor.id)")
                 continue
             }

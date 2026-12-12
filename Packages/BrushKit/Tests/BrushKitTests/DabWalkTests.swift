@@ -64,3 +64,40 @@ func pathGivesTheSameDabsInOneSegmentOrMany(distances: CGSize) {
     }
     #expect(count(to: CGPoint(x: length, y: 0)) > count(to: CGPoint(x: 0, y: length)))
 }
+
+/// a walk whose last dab landed at the origin heading right
+private func headingRight() -> DabWalk {
+    var walk = DabWalk()
+    walk.landed(at: .zero, angle: 0)
+    return walk
+}
+
+@Test func straightPathGetsNoFan() {
+    #expect(DabWalk().fan(to: CGPoint(x: -length, y: 0), step: .pi / 6).isEmpty)
+    #expect(headingRight().fan(to: CGPoint(x: length, y: 0), step: .pi / 6).isEmpty)
+}
+
+@Test func doublingBackFansMoreWithASmallerStep() {
+    let back = CGPoint(x: -length, y: 1)
+    let wide = headingRight().fan(to: back, step: .pi / 2)
+    let fine = headingRight().fan(to: back, step: .pi / 6)
+    #expect(wide.count == 1)
+    #expect(fine.count > wide.count)
+}
+
+@Test func fanAnglesMoveTowardTheNewDirection() {
+    let fan = headingRight().fan(to: CGPoint(x: 0, y: length), step: .pi / 16)
+    #expect(!fan.isEmpty)
+    for (a, b) in zip(fan, fan.dropFirst()) {
+        #expect(b.angle > a.angle)
+        #expect(b.share > a.share)
+    }
+    #expect(fan.allSatisfy { $0.angle > 0 && $0.angle < .pi / 2 && (0...1).contains($0.share) })
+}
+
+@Test func directionKeepsTheLastAngleWhenThePointHasNotMoved() {
+    var walk = DabWalk()
+    walk.landed(at: CGPoint(x: 5, y: 5), angle: 1)
+    #expect(walk.direction(to: CGPoint(x: 5, y: 5)) == 1)
+    #expect(walk.direction(to: CGPoint(x: 5, y: 6)) != 1)
+}

@@ -74,3 +74,20 @@ private func swing(from a: CGVector, to b: CGVector) -> CGFloat {
         #expect(abs(swing(from: level, to: onScreen)) < 1e-6)
     }
 }
+
+@Test func drawingAngleLaysTheDabsWidthAlongTheStroke() {
+    let option = DabOption(sensors: [SensorCurve(.drawingAngle(DrawingAngle()))])
+    for angle in stride(from: -CGFloat.pi, to: .pi, by: .pi / 8) {
+        let width = widthAxis(option.turn(for: DabInput(pressure: 1, drawingAngle: angle), canvasRotation: 0))
+        #expect(abs(swing(from: width, to: CGVector(dx: cos(angle), dy: sin(angle)))) < 1e-6)
+    }
+}
+
+@Test func drawingAngleIgnoresTheCanvasRotation() {
+    let option = DabOption(sensors: [SensorCurve(.drawingAngle(DrawingAngle()))])
+    let input = DabInput(pressure: 1, drawingAngle: 0.7)
+    let level = widthAxis(option.turn(for: input, canvasRotation: 0))
+    for rotation in stride(from: -CGFloat.pi, through: .pi, by: .pi / 8) {
+        #expect(abs(swing(from: level, to: widthAxis(option.turn(for: input, canvasRotation: rotation)))) < 1e-6)
+    }
+}

@@ -14,6 +14,15 @@ struct BrushSource: Sendable {
     let unsupported: [String]
 }
 
+/// the axes a .kpp scatters along; one alone follows the stroke's direction
+struct ScatterAxes: OptionSet, Sendable {
+    let rawValue: Int
+    /// along the stroke, or across the canvas with both
+    static let x = ScatterAxes(rawValue: 1)
+    /// square to the stroke, or down the canvas with both
+    static let y = ScatterAxes(rawValue: 2)
+}
+
 /// A brush. Eraser mode lets any brush erase with its own shape;
 /// a preset whose `compositeOp` is "erase" always erases.
 struct Brush: Sendable, Identifiable {
@@ -38,6 +47,8 @@ struct Brush: Sendable, Identifiable {
     var rotation: DabOption? = nil
     /// how far each dab lands from the path, as a share of its longer side; nil when the preset has it off
     var scatter: DabOption? = nil
+    /// directions scatter throws a dab, as the .kpp's AxisX and AxisY switches
+    var scatterAxes: ScatterAxes = [.x, .y]
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset

@@ -46,10 +46,24 @@ struct BrushDetail: View {
                             switch $0.sensor {
                             case .pressure: "Pressure"
                             case .tiltDirection: "Tilt Direction"
+                            case .drawingAngle(let settings):
+                                (["Drawing Angle"]
+                                    + (settings.offset == 0 ? [] : ["\(settings.offset.formatted())° offset"])
+                                    + (settings.locked ? ["locked"] : [])
+                                    + (settings.fanStep.map { step in
+                                        ["fans every \(Measurement(value: Double(step), unit: UnitAngle.radians).converted(to: .degrees).formatted(Self.degrees))"]
+                                    } ?? [])).joined(separator: ", ")
                             }
                         }.joined(separator: ", ")
                     } ?? "Off")
-                    LabeledContent("Scatter", value: brush.scatter?.strength.formatted(Self.percent) ?? "Off")
+                    LabeledContent("Scatter", value: brush.scatter.map { scatter in
+                        let amount = scatter.strength.formatted(Self.percent)
+                        return switch brush.scatterAxes {
+                        case .x: "\(amount) along stroke"
+                        case .y: "\(amount) across stroke"
+                        default: amount
+                        }
+                    } ?? "Off")
                     if case .auto(let tip) = brush.tip {
                         LabeledContent("Density", value: tip.density.formatted(Self.percent))
                         let fade = tip.horizontalFade == tip.verticalFade

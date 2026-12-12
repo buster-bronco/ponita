@@ -60,9 +60,13 @@ final class PaintSurface {
         let before: CGImage
         /// bounds of the dabs stamped since the surface was last redrawn
         var pending: CGRect = .null
+        /// the pen-down sample
+        let start: StrokeSample
         var last: StrokeSample
+        /// the sample the last dab was stamped from, nil before the first
+        var lastDab: StrokeSample?
         /// where the next dab is due
-        var dabs = DabWalk()
+        var dabs: DabWalk
     }
 
     /// paints at the image depth and in its colour space
@@ -114,9 +118,10 @@ final class PaintSurface {
                             color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
                             opacity: Float(brush.opacity * components[3]),
                             erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
-                            last: sample)
-        stamp(sample, stroke: &stroke)
-        redraw(&stroke)
+                            start: sample, last: sample, dabs: DabWalk(start: sample.point))
+        // the first dab lands one spacing along
+        let diameter = brush.diameter * brush.size.scale(for: DabInput(pressure: sample.pressure, tilt: sample.tilt))
+        stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
         self.stroke = stroke
     }
 
@@ -133,7 +138,12 @@ final class PaintSurface {
     /// the pixels the stroke covered as they were before it, or nil if it changed nothing
     func end() -> PixelTile? {
         defer { stroke = nil }
-        guard let stroke else { return nil }
+        guard var stroke else { return nil }
+        // a tap paints one dab where it touched
+        if stroke.lastDab == nil {
+            stamp(stroke.start, stroke: &stroke)
+            redraw(&stroke)
+        }
         let rect = Self.buffer.dirty.intersection(stroke.clip?.boundingBoxOfPath ?? .infinite)
             .integral.intersection(CGRect(origin: .zero, size: size))
         return tile(from: stroke.before, in: rect)
@@ -266,25 +276,38 @@ final class PaintSurface {
 
     // MARK: Dabs
 
-    /// stamps the dabs due along the segment
+    /// stamps the dabs due along the segment, each after the fan its corner needs
     private func walk(from a: StrokeSample, to b: StrokeSample, stroke: inout Stroke) {
         var from = a
         while let share = stroke.dabs.next(from: from.point, to: b.point) {
-            let dab = StrokeSample(
-                point: CGPoint(x: from.point.x + (b.point.x - from.point.x) * share,
-                               y: from.point.y + (b.point.y - from.point.y) * share),
-                pressure: from.pressure + (b.pressure - from.pressure) * share,
-                tilt: CGVector(dx: from.tilt.dx + (b.tilt.dx - from.tilt.dx) * share,
-                               dy: from.tilt.dy + (b.tilt.dy - from.tilt.dy) * share))
+            let dab = Self.mix(from, b, share)
+            if let step = stroke.brush.rotation?.drawingAngle?.fanStep, let last = stroke.lastDab {
+                for fan in stroke.dabs.fan(to: dab.point, step: step) {
+                    stamp(Self.mix(last, dab, fan.share), angle: fan.angle, stroke: &stroke)
+                }
+            }
             stamp(dab, stroke: &stroke)
             from = dab
         }
     }
 
-    /// stamps one dab and sets the distances to the next from its size
-    private func stamp(_ sample: StrokeSample, stroke: inout Stroke) {
+    /// the sample `share` of the way from `a` to `b`
+    private static func mix(_ a: StrokeSample, _ b: StrokeSample, _ share: CGFloat) -> StrokeSample {
+        StrokeSample(
+            point: CGPoint(x: a.point.x + (b.point.x - a.point.x) * share, y: a.point.y + (b.point.y - a.point.y) * share),
+            pressure: a.pressure + (b.pressure - a.pressure) * share,
+            tilt: CGVector(dx: a.tilt.dx + (b.tilt.dx - a.tilt.dx) * share, dy: a.tilt.dy + (b.tilt.dy - a.tilt.dy) * share))
+    }
+
+    /// stamps one dab drawn toward `angle`, or toward where it lands from the last dab,
+    /// and sets the distances to the next from its size
+    private func stamp(_ sample: StrokeSample, angle: CGFloat? = nil, stroke: inout Stroke) {
         let brush = stroke.brush
-        let input = DabInput(pressure: sample.pressure, tilt: sample.tilt)
+        let heading = angle ?? stroke.dabs.direction(to: sample.point)
+        let locked = brush.rotation?.drawingAngle?.locked == true ? stroke.dabs.firstAngle : nil
+        stroke.dabs.landed(at: sample.point, angle: heading)
+        stroke.lastDab = sample
+        let input = DabInput(pressure: sample.pressure, tilt: sample.tilt, drawingAngle: locked ?? heading)
         let diameter = brush.diameter * brush.size.scale(for: input)
         guard brush.tip.shorterSide(diameter: diameter) >= AutoTip.smallestSide else {
             stroke.dabs.distances = .zero
@@ -299,8 +322,16 @@ final class PaintSurface {
         if let scatter = brush.scatter {
             let turned = tip.turnedSize(diameter: diameter)
             let reach = max(turned.width, turned.height) * scatter.scale(for: input)
-            center.x += .random(in: -1...1) * reach
-            center.y += .random(in: -1...1) * reach
+            if brush.scatterAxes == [.x, .y] {
+                center.x += .random(in: -1...1) * reach
+                center.y += .random(in: -1...1) * reach
+            } else {
+                // one axis throws along the stroke or square to it
+                let distance = CGFloat.random(in: -1...1) * reach
+                let along = brush.scatterAxes.contains(.x)
+                center.x += distance * (along ? cos(heading) : -sin(heading))
+                center.y += distance * (along ? sin(heading) : cos(heading))
+            }
         }
         let opacity = brush.dabOpacity.scale(for: input)
         guard opacity > 0 else { return }

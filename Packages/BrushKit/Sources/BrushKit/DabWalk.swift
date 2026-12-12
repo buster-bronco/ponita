@@ -33,12 +33,53 @@ public struct DabWalk: Sendable {
     private var travel = CGSize.zero
     /// path length since the last dab
     private var length: CGFloat = 0
+    /// where the last dab landed, or the pen-down point before the first
+    public private(set) var lastPosition: CGPoint
+    /// radians the last dab was drawn toward
+    public private(set) var lastAngle: CGFloat = 0
+    /// the first dab's direction, which a locked drawing angle keeps
+    public private(set) var firstAngle: CGFloat?
 
     /// pixels between dabs at the least, along each axis
     static let smallestDistance: CGFloat = 0.5
 
-    public init(distances: CGSize = .zero) {
+    public init(distances: CGSize = .zero, start: CGPoint = .zero) {
         self.distances = distances
+        lastPosition = start
+    }
+
+    /// radians from the last dab to `point`, 0 heading right and growing clockwise; the last dab's when it has not moved
+    public func direction(to point: CGPoint) -> CGFloat {
+        guard point != lastPosition else { return lastAngle }
+        return atan2(point.y - lastPosition.y, point.x - lastPosition.x)
+    }
+
+    /// records a dab drawn at `point` toward `angle`
+    public mutating func landed(at point: CGPoint, angle: CGFloat) {
+        lastPosition = point
+        lastAngle = angle
+        if firstAngle == nil { firstAngle = angle }
+    }
+
+    /// the dabs fanned out before one at `point` when the stroke turns more than `step` radians:
+    /// each one's share of the way from the last dab and the angle it is drawn toward
+    public func fan(to point: CGPoint, step: CGFloat) -> [(share: CGFloat, angle: CGFloat)] {
+        guard firstAngle != nil, step > 0 else { return [] }
+        let end = direction(to: point)
+        let full = Self.angleBetween(lastAngle, end)
+        var angle = lastAngle
+        var fan: [(share: CGFloat, angle: CGFloat)] = []
+        while Self.angleBetween(angle, end) > step {
+            let toward = remainder(end - angle, 2 * .pi)
+            angle = remainder(angle + (toward < 0 ? -step : step), 2 * .pi)
+            fan.append((step * CGFloat(fan.count) / full, angle))
+        }
+        return fan
+    }
+
+    /// radians from 0 to π between two directions
+    private static func angleBetween(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
+        abs(remainder(b - a, 2 * .pi))
     }
 
     /// share of the way from `start` to `end` where the next dab lands, or nil when the segment ends first
