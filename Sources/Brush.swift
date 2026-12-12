@@ -25,6 +25,17 @@ struct ScatterAxes: OptionSet, Sendable {
 
 /// A brush. Eraser mode lets any brush erase with its own shape;
 /// a preset whose `compositeOp` is "erase" always erases.
+/// a .kpp texture: its pattern turned to grain, and what drives its strength
+struct BrushTexture: Sendable {
+    /// pattern file name the preset stores
+    let name: String
+    /// pattern scale the preset stores
+    let scale: CGFloat
+    let grain: Texture
+    /// nil when the preset has the strength option off, which is full strength
+    var strength: DabOption?
+}
+
 struct Brush: Sendable, Identifiable {
     /// Preset name; unique among presets, so it doubles as the id.
     let name: String
@@ -49,6 +60,8 @@ struct Brush: Sendable, Identifiable {
     var scatter: DabOption? = nil
     /// directions scatter throws a dab, as the .kpp's AxisX and AxisY switches
     var scatterAxes: ScatterAxes = [.x, .y]
+    /// grain that thins every dab; nil when the preset has none or the engine can't paint it
+    var texture: BrushTexture? = nil
     /// Krita composite op id from the preset's `CompositeOp`; only "normal" and "erase" paint
     var compositeOp = "normal"
     /// nil for brushes not imported from a preset

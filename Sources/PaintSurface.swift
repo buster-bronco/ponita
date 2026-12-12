@@ -67,6 +67,8 @@ final class PaintSurface {
         var lastDab: StrokeSample?
         /// where the next dab is due
         var dabs: DabWalk
+        /// grain pixels the brush's texture is shifted by in this stroke
+        let textureOffset: (x: Int, y: Int)
     }
 
     /// paints at the image depth and in its colour space
@@ -118,7 +120,8 @@ final class PaintSurface {
                             color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
                             opacity: Float(brush.opacity * components[3]),
                             erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
-                            start: sample, last: sample, dabs: DabWalk(start: sample.point))
+                            start: sample, last: sample, dabs: DabWalk(start: sample.point),
+                            textureOffset: brush.texture?.grain.strokeOffset() ?? (0, 0))
         // the first dab lands one spacing along
         let diameter = brush.diameter * brush.size.scale(for: DabInput(pressure: sample.pressure, tilt: sample.tilt))
         stroke.dabs.distances = brush.spacing.distances(for: brush.tip.turnedSize(diameter: diameter))
@@ -335,9 +338,12 @@ final class PaintSurface {
         }
         let opacity = brush.dabOpacity.scale(for: input)
         guard opacity > 0 else { return }
-        let mask = switch tip {
+        var mask = switch tip {
         case .auto(let tip): DabMask(tip: tip, diameter: diameter, center: center, seed: .random(in: .min ... .max))
         case .image(let tip): DabMask(tip: tip, diameter: diameter, center: center)
+        }
+        if let texture = brush.texture {
+            texture.grain.apply(to: &mask, strength: texture.strength?.scale(for: input) ?? 1, offset: stroke.textureOffset)
         }
         Self.buffer.stamp(mask, opacity: opacity, flow: brush.flow.scale(for: input))
         stroke.pending = stroke.pending.union(CGRect(x: mask.x, y: mask.y, width: mask.width, height: mask.height))

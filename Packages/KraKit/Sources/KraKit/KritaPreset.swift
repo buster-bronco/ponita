@@ -166,7 +166,10 @@ public struct KritaPreset: Sendable {
             maximumOffsetY: params[p + "MaximumOffsetY"].flatMap(Int.init) ?? 0,
             randomOffsetX: bool(p + "isRandomOffsetX") ?? false,
             randomOffsetY: bool(p + "isRandomOffsetY") ?? false,
-            mode: params[p + "TexturingMode"].flatMap(Int.init) ?? 0)
+            mode: params[p + "TexturingMode"].flatMap(Int.init) ?? 0,
+            neutralPoint: double(p + "NeutralPoint") ?? 0.5,
+            softTexturing: bool(p + "UseSoftTexturing") ?? false,
+            autoInvertOnErase: bool(p + "AutoInvertOnErase") ?? false)
     }
 }
 
@@ -302,6 +305,10 @@ public struct TextureOption: Sendable, Equatable {
     public let randomOffsetY: Bool
     /// Krita's texturing mode; 0 is multiply.
     public let mode: Int
+    /// the grain value that stays mid-gray
+    public let neutralPoint: Double
+    public let softTexturing: Bool
+    public let autoInvertOnErase: Bool
 }
 
 // MARK: - Parsing helpers

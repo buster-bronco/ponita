@@ -109,10 +109,55 @@ extension Brush {
             let sensors = option.useCurve ? option.sensors.map(\.id).joined(separator: "+") : "fixed"
             lost.append("\(id) (\(sensors))")
         }
-        // Texture strength has its own switch, but only means anything with texture on.
-        if let texture = preset.texture, texture.isEnabled {
-            let sensors = preset.curveOption("Texture/Strength/")?.sensors.map(\.id) ?? []
-            lost.append("grain texture \(texture.patternName), strength from \(sensors.isEmpty ? "nothing" : sensors.joined(separator: "+"))")
+        var texture: BrushTexture?
+        if let option = preset.texture, option.isEnabled {
+            let mode: Texture.Mode? = switch option.mode {
+            case 0: .multiply
+            case 1: .subtract
+            default: nil
+            }
+            let cutoffRange = Float(option.cutoffLeft) / 255...Float(max(option.cutoffLeft, option.cutoffRight)) / 255
+            let cutoff: Texture.Cutoff? = switch option.cutoffPolicy {
+            case 1: .clear(cutoffRange)
+            case 2: .fill(cutoffRange)
+            default: nil
+            }
+            if preset.paintop != "paintbrush" {
+                // Texture strength has its own switch, but only means anything with texture on.
+                let sensors = preset.curveOption("Texture/Strength/")?.sensors.map(\.id) ?? []
+                lost.append("grain texture \(option.patternName), strength from \(sensors.isEmpty ? "nothing" : sensors.joined(separator: "+"))")
+            } else if mode == nil {
+                lost.append("grain texture \(option.patternName) in mode \(option.mode)")
+            } else if option.autoInvertOnErase {
+                lost.append("grain texture \(option.patternName) inverting on erase")
+            } else if let mode,
+                      let data = option.pattern,
+                      let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let picture = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                      let context = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8,
+                                              bytesPerRow: picture.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let bytes = context.data {
+                context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+                let pixels = UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self),
+                                                 count: picture.width * picture.height * 4)
+                // gray of the premultiplied pixel, with see-through counted as white
+                let tone = (0..<picture.width * picture.height).map { index in
+                    let gray = (11 * Float(pixels[index * 4]) + 16 * Float(pixels[index * 4 + 1])
+                        + 5 * Float(pixels[index * 4 + 2])) / 32
+                    return (gray + Float(UInt8.max - pixels[index * 4 + 3])) / Float(UInt8.max)
+                }
+                if cutoff != nil, option.cutoffLeft > option.cutoffRight { lost.append("texture cutoff \(option.cutoffLeft) above \(option.cutoffRight)") }
+                let grain = Texture(
+                    width: picture.width, height: picture.height, tone: tone, scale: CGFloat(option.scale),
+                    brightness: Float(option.brightness), contrast: Float(option.contrast), invert: option.invert,
+                    neutralPoint: Float(option.neutralPoint), cutoff: cutoff, mode: mode, soft: option.softTexturing,
+                    offset: (option.randomOffsetX ? nil : option.offsetX, option.randomOffsetY ? nil : option.offsetY))
+                texture = BrushTexture(name: option.patternName, scale: CGFloat(option.scale), grain: grain,
+                                       strength: Self.option(preset.curveOption("Texture/Strength/"), lost: &lost))
+            } else {
+                lost.append("grain texture \(option.patternName) with no pattern picture")
+            }
         }
         let compositeOp = preset.string("CompositeOp") ?? "normal"
         if !["normal", "erase"].contains(compositeOp) { lost.append("blend mode \(compositeOp)") }
@@ -132,6 +177,7 @@ extension Brush {
             rotation: rotation,
             scatter: scatter,
             scatterAxes: scatterAxes,
+            texture: texture,
             compositeOp: compositeOp,
             source: BrushSource(pack: pack, engine: preset.paintop,
                                 thumbnail: preset.thumbnail, unsupported: lost))

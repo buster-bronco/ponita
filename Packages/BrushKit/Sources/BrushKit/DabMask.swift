@@ -77,7 +77,7 @@ public struct DabMask: Sendable {
     public let width: Int
     public let height: Int
     /// 0…1, row by row
-    public let coverage: [Float]
+    public internal(set) var coverage: [Float]
 
     /// pixels of solid core a plain tip keeps at fade 0
     static let smallestCore = 1.0

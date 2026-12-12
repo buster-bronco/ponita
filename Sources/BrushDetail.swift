@@ -64,6 +64,12 @@ struct BrushDetail: View {
                         default: amount
                         }
                     } ?? "Off")
+                    LabeledContent("Texture", value: brush.texture.map { texture in
+                        ([texture.name, texture.grain.mode == .multiply ? "Multiply" : "Subtract"]
+                            + (texture.scale == 1 ? [] : ["\(texture.scale.formatted(Self.percent)) scale"])
+                            + (texture.strength?.sensors.contains { $0.sensor == .pressure } == true ? ["Pressure"] : []))
+                            .joined(separator: ", ")
+                    } ?? "Off")
                     if case .auto(let tip) = brush.tip {
                         LabeledContent("Density", value: tip.density.formatted(Self.percent))
                         let fade = tip.horizontalFade == tip.verticalFade
