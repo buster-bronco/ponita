@@ -77,6 +77,7 @@ test:
 	cd Packages/FillKit && swift test
 	cd Packages/BrushKit && swift test
 	cd Packages/LibraryKit && swift test
+	cd Packages/BlendKit && swift test
 
 clean:
 	rm -rf build

@@ -1,0 +1,10 @@
+[
+{"label": "isolated group, multiply child", "x": 0, "y": 0, "width": 64, "height": 64},
+{"label": "pass-through group, multiply child", "x": 64, "y": 0, "width": 64, "height": 64},
+{"label": "group in multiply", "x": 128, "y": 0, "width": 64, "height": 64},
+{"label": "inherit alpha, normal", "x": 192, "y": 0, "width": 64, "height": 64},
+{"label": "inherit alpha, multiply", "x": 256, "y": 0, "width": 64, "height": 64},
+{"label": "inherit alpha, screen 70%", "x": 320, "y": 0, "width": 64, "height": 64},
+{"label": "pass-through inside isolated", "x": 384, "y": 0, "width": 64, "height": 64},
+{"label": "root inherit alpha, multiply", "x": 448, "y": 0, "width": 64, "height": 64}
+]
