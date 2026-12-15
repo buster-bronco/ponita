@@ -48,6 +48,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true              # Documents/ shows in Files as On My iPad > Ponita
         LSSupportsOpeningDocumentsInPlace: true
+        NSPhotoLibraryAddUsageDescription: Ponita saves exported images to your photo library.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Krita Document
             LSHandlerRank: Default

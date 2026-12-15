@@ -18,6 +18,9 @@ struct CanvasView: View {
     @State private var message = "Loading…"
     @State private var saveFailure: SaveFailure?
     @State private var renaming: URL?
+    @State private var sharing: SharedFiles?
+    @State private var exportFailure: (any Error)?
+    @State private var toast: String?
 
     private struct SaveFailure {
         let message: String
@@ -56,6 +59,9 @@ struct CanvasView: View {
 
     /// a stroke or lasso is underway
     private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty }
+
+    /// a stroke, transform or file op is underway
+    private var busy: Bool { drawing || transforming != nil || ops.busy != nil }
 
     // filling
     @AppStorage("fillOptions") private var storedFillOptions = Data()
@@ -202,10 +208,30 @@ struct CanvasView: View {
         .navigationTitle(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
         .navigationBarBackButtonHidden()
         .toolbarTitleMenu {
-            Button("Rename…", systemImage: "pencil") { renaming = file.url }
-                .disabled(drawing || transforming != nil || ops.busy != nil)
+            Group {
+                Button("Rename…", systemImage: "pencil") { renaming = file.url }
+                Button("Share .kra…", systemImage: "square.and.arrow.up") { Task { await shareKra() } }
+                Divider()
+                Button("Save to Photos", systemImage: "photo.badge.arrow.down") {
+                    Task { await export("Saving to Photos…", done: "Saved to Photos") { try await ExportFormat.png.saveToPhotos($0) } }
+                }
+                Button("Export PNG…", systemImage: "square.and.arrow.up.on.square") {
+                    Task { await export("Exporting…") { try sharing = SharedFiles(urls: [ExportFormat.png.file($0, named: file.name)]) } }
+                }
+            }
+            .disabled(busy || document == nil)
         }
         .renaming($renaming) { _, new in file.url = new }
+        .sheet(item: $sharing) { ShareSheet(files: $0) }
+        .alert("Couldn’t Export", isPresented: Binding(get: { exportFailure != nil }, set: { if !$0 { exportFailure = nil } })) {
+            if case .photosDenied = exportFailure as? ExportError {
+                Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportFailure?.localizedDescription ?? "")
+        }
+        .toast($toast, systemImage: "checkmark.circle")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Ponita", systemImage: "chevron.backward") { Task { await save(leaving: true) } }
@@ -261,15 +287,15 @@ struct CanvasView: View {
             ToolbarItemGroup(placement: .automatic) {
                 Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
                     .keyboardShortcut("s")
-                    .disabled(!document.hasUnsavedChanges || drawing || transforming != nil || ops.busy != nil)
+                    .disabled(!document.hasUnsavedChanges || busy)
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
-                    .disabled(!document.canUndo || drawing || transforming != nil || ops.busy != nil)
+                    .disabled(!document.canUndo || busy)
                     .accessibilityLabel(["Undo", document.undoName].compactMap(\.self).joined(separator: " "))
                 Button("Redo", systemImage: "arrow.uturn.forward") { document.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!document.canRedo || drawing || transforming != nil || ops.busy != nil)
+                    .disabled(!document.canRedo || busy)
                     .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
                 fitButton
                 Group {
@@ -453,6 +479,29 @@ struct CanvasView: View {
             }
         }
         if leaving { dismiss() }
+    }
+
+    /// saves, then shares the .kra; a failed save shows its own alert and shares nothing
+    private func shareKra() async {
+        await save()
+        guard saveFailure == nil, document?.hasUnsavedChanges != true else { return }
+        sharing = SharedFiles(urls: [file.url])
+    }
+
+    /// the canvas flattened at the current frame, handed to `op` behind the file ops modal; `done` toasts after
+    private func export(_ title: String, done: String? = nil, _ op: @escaping @MainActor (CGImage) async throws -> Void) async {
+        guard let document else { return }
+        applyTransform(document)
+        endStroke(document)
+        do {
+            try await ops.run(title) {
+                guard let image = document.preview ?? document.stack.render() else { throw ExportError.nothingToExport }
+                try await op(image)
+            }
+            toast = done
+        } catch {
+            exportFailure = error
+        }
     }
 
     /// moves the selected area's pixels onto a new layer just above, keeping the selection area
