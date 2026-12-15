@@ -38,8 +38,8 @@ final class Document {
 
     var hasUnsavedChanges: Bool { !history.isClean || session != nil }
 
-    /// writes the document over the file at `url`, keeping what ponita doesn't edit
-    func save(to url: URL) async throws {
+    /// writes the document over the file at `url`, keeping what ponita doesn't edit; a `copy` leaves the document unsaved
+    func save(to url: URL, copy: Bool = false) async throws {
         commitEdit()
         let entries = stack.entries
         let saving = entries.mapValues { ($0, $0.revision) }
@@ -52,6 +52,7 @@ final class Document {
                            layers: Self.marking(stack.layers, selected: selection), animation: animation,
                            pixels: changed.mapValues(\.snapshot), merged: stack.render())
         try await Task.detached { try KraArchive.save(save, to: url, from: url) }.value
+        guard !copy else { return }
         saved = saving
         history.markClean()
     }

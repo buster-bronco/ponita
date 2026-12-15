@@ -19,13 +19,13 @@ public struct Library: Sendable {
             }
     }
 
-    /// copies a file into the library, numbered on a name clash
+    /// copies a file into the library as `name`, a file name without its extension, or as its own name; numbered on a name clash
     @discardableResult
-    public func copy(_ source: URL) throws -> URL {
+    public func copy(_ source: URL, named name: String? = nil) throws -> URL {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
-        let dest = uniqueURL(for: source.lastPathComponent)
+        let dest = uniqueURL(for: name.map { $0 + ".kra" } ?? source.lastPathComponent)
         try FileManager.default.copyItem(at: source, to: dest)
         return dest
     }

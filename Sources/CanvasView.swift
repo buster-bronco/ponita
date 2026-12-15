@@ -1,5 +1,6 @@
 import SwiftUI
 import KraKit
+import LibraryKit
 
 struct CanvasView: View {
     enum Tool { case brush, marquee, fill }
@@ -19,7 +20,9 @@ struct CanvasView: View {
     @State private var saveFailure: SaveFailure?
     @State private var renaming: URL?
     @State private var sharing: SharedFiles?
-    @State private var exportFailure: (any Error)?
+    /// name typed for Save as Copy; nil while the prompt is closed
+    @State private var copyName: String?
+    @State private var fileFailure: (title: String, error: any Error)?
     @State private var toast: String?
 
     private struct SaveFailure {
@@ -209,6 +212,13 @@ struct CanvasView: View {
         .navigationBarBackButtonHidden()
         .toolbarTitleMenu {
             Group {
+                if document?.readOnly == nil {
+                    Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
+                        .keyboardShortcut("s")
+                        .disabled(document?.hasUnsavedChanges != true)
+                    Button("Save as Copy…", systemImage: "plus.square.on.square") { copyName = file.name }
+                    Divider()
+                }
                 Button("Rename…", systemImage: "pencil") { renaming = file.url }
                 Button("Share .kra…", systemImage: "square.and.arrow.up") { Task { await shareKra() } }
                 Divider()
@@ -223,13 +233,22 @@ struct CanvasView: View {
         }
         .renaming($renaming) { _, new in file.url = new }
         .sheet(item: $sharing) { ShareSheet(files: $0) }
-        .alert("Couldn’t Export", isPresented: Binding(get: { exportFailure != nil }, set: { if !$0 { exportFailure = nil } })) {
-            if case .photosDenied = exportFailure as? ExportError {
+        .alert("Save as Copy", isPresented: Binding(get: { copyName != nil }, set: { if !$0 { copyName = nil } })) {
+            TextField("Name", text: Binding(get: { copyName ?? "" }, set: { copyName = $0 }))
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let copyName { Task { await saveCopy(named: copyName) } } }
+                .disabled(Library.documents.problem(with: copyName ?? "") != nil)
+        } message: {
+            if let problem = Library.documents.problem(with: copyName ?? "") { Text(problem.message(for: copyName ?? "")) }
+        }
+        .alert(fileFailure?.title ?? "", isPresented: Binding(get: { fileFailure != nil }, set: { if !$0 { fileFailure = nil } })) {
+            if case .photosDenied = fileFailure?.error as? ExportError {
                 Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
             }
             Button("OK", role: .cancel) {}
         } message: {
-            Text(exportFailure?.localizedDescription ?? "")
+            Text(fileFailure?.error.localizedDescription ?? "")
         }
         .toast($toast, systemImage: "checkmark.circle")
         .toolbar {
@@ -285,9 +304,6 @@ struct CanvasView: View {
     private func toolbar(_ document: Document) -> some ToolbarContent {
         if document.readOnly == nil {
             ToolbarItemGroup(placement: .automatic) {
-                Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
-                    .keyboardShortcut("s")
-                    .disabled(!document.hasUnsavedChanges || busy)
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
@@ -481,6 +497,30 @@ struct CanvasView: View {
         if leaving { dismiss() }
     }
 
+    /// writes the canvas as it is now to a new file in the library named `name`, leaving this one as it was
+    private func saveCopy(named name: String) async {
+        guard let document else { return }
+        applyTransform(document)
+        endStroke(document)
+        let source = file.url
+        let name = name.trimmingCharacters(in: .whitespaces)
+        do {
+            let copy = try await ops.run("Saving Copy…") {
+                let copy = try Library.documents.copy(source, named: name)
+                do {
+                    try await document.save(to: copy, copy: true)
+                } catch {
+                    try? FileManager.default.removeItem(at: copy)
+                    throw error
+                }
+                return copy
+            }
+            toast = "Saved “\(copy.deletingPathExtension().lastPathComponent)”"
+        } catch {
+            fileFailure = ("Couldn’t Save Copy", error)
+        }
+    }
+
     /// saves, then shares the .kra; a failed save shows its own alert and shares nothing
     private func shareKra() async {
         await save()
@@ -500,7 +540,7 @@ struct CanvasView: View {
             }
             toast = done
         } catch {
-            exportFailure = error
+            fileFailure = ("Couldn’t Export", error)
         }
     }
 
