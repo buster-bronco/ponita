@@ -1,6 +1,8 @@
-import SwiftUI
+import BlendKit
+import CoreImage
 import ImageIO
 import KraKit
+import SwiftUI
 
 /// A document's layers with the pixels needed to draw them and paint on them.
 @MainActor
@@ -8,6 +10,7 @@ struct LayerStack {
     let size: CGSize
     /// how new layers and keyframes store pixels, following the image's colorspace
     let format: SurfaceFormat
+    let compositor: Compositor
     var layers: [Layer]
     /// nil until a timeline is started
     var animation: KraKit.Animation?
@@ -71,6 +74,7 @@ struct LayerStack {
                 SurfaceFormat(bitsPerComponent: pixels.bitsPerComponent, isFloat: pixels.isFloat, space: $0)
             }
         } ?? .standard
+        self.compositor = Compositor(format: format)
         self.layers = doc.layers
         self.surfaces = decoded.images.compactMapValues { PaintSurface(image: $0) }
         self.frames = decoded.frames.mapValues { $0.compactMapValues { PaintSurface(image: $0) } }
@@ -128,13 +132,32 @@ struct LayerStack {
         layers.layer(id: id)?.keyframes?.contains { $0.time == time } ?? false
     }
 
+    /// `layers`, or every layer, blended the way Krita draws them, shrunk by `scale`
+    /// adjustment, clone, file and shape layers aren't drawn yet
+    func composite(_ layers: [Layer]? = nil, scale: CGFloat = 1) -> CIImage {
+        let shrink = CGAffineTransform(scaleX: scale, y: scale)
+        let size = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
+        return compositor.image(of: layers ?? self.layers, size: size) { layer in
+            let image: CIImage? = switch layer.kind {
+            case .paint: surfaces[layer.id]?.encoded
+            case .generator: layer.generator?.color.map(fill)
+            default: nil
+            }
+            return scale == 1 ? image : image?.transformed(by: shrink, highQualityDownsample: true)
+        }
+    }
+
+    /// a fill layer's colour over the whole canvas
+    private func fill(_ color: CGColor) -> CIImage {
+        let components = color.converted(to: format.space, intent: .defaultIntent, options: nil)?.components ?? []
+        guard components.count == 4 else { return CIImage(color: .clear) }
+        return CIImage(color: CIColor(red: components[0], green: components[1], blue: components[2],
+                                      alpha: components[3]))
+    }
+
     /// `layers`, or every layer, drawn together at canvas size
     func render(_ layers: [Layer]? = nil) -> CGImage? {
-        let renderer = ImageRenderer(content: LayerStackView(layers: layers ?? self.layers, stack: self)
-            .compositingGroup()
-            .frame(width: size.width, height: size.height))
-        renderer.scale = 1
-        return renderer.cgImage
+        compositor.render(composite(layers))
     }
 
     /// every paint layer's surfaces, by layer filename or keyframe frame
@@ -270,27 +293,12 @@ extension [Layer] {
     }
 }
 
-/// Draws layers bottom to top the way Krita composites them.
-/// Adjustment, clone, file and shape layers aren't drawn yet.
-struct LayerStackView: View {
-    let layers: [Layer]
-    let stack: LayerStack
-
-    var body: some View {
-        ZStack {
-            // Krita lists layers top first; ZStack draws its first child at the bottom.
-            ForEach(layers.reversed().filter(\.visible)) { layer in
-                LayerContent(layer: layer, stack: stack)
-                    .opacity(layer.opacityFraction)
-                    .blendMode(layer.inheritsAlpha ? .sourceAtop : BlendMode(krita: layer.compositeOp))
-            }
-        }
-    }
-}
-
 /// One layer's own pixels, ignoring its visibility, opacity and blend mode.
 /// Also used for layer thumbnails.
 struct LayerContent: View {
+    /// pixels across a group's render, enough for a docker backdrop
+    static let groupWidth: CGFloat = 320
+
     let layer: Layer
     let stack: LayerStack
 
@@ -301,12 +309,10 @@ struct LayerContent: View {
                 SurfaceImage(surface: surface)
             }
         case .group:
-            let children = LayerStackView(layers: layer.children ?? [], stack: stack)
-            if layer.passThrough {
-                children
-            } else {
-                // Children blend with each other first, then the group blends as one image.
-                children.compositingGroup()
+            let scale = Self.groupWidth / max(stack.size.width, stack.size.height, 1)
+            if let image = stack.compositor.render(stack.composite(layer.children ?? [], scale: min(scale, 1))) {
+                Image(decorative: image, scale: 1)
+                    .resizable()
             }
         case .generator:
             if let fill = layer.generator?.color {
@@ -318,19 +324,12 @@ struct LayerContent: View {
     }
 }
 
-extension EnvironmentValues {
-    /// image pixels draw as hard squares, as Krita shows them from 200%
-    @Entry var hardPixels = false
-}
-
 /// Its own view so a stroke only redraws the layer being painted.
 private struct SurfaceImage: View {
     let surface: PaintSurface
-    @Environment(\.hardPixels) private var hardPixels
 
     var body: some View {
         if let floating = surface.floating {
-            // one image, so the layer's opacity and blend treat the floating pixels as its own
             Canvas { context, size in
                 context.draw(Image(decorative: surface.snapshot, scale: 1),
                              in: CGRect(origin: .zero, size: size))
@@ -345,33 +344,8 @@ private struct SurfaceImage: View {
             }
         } else {
             Image(decorative: surface.snapshot, scale: 1)
-                .interpolation(hardPixels ? .none : .medium)
+                .interpolation(.medium)
                 .resizable()
-        }
-    }
-}
-
-private extension BlendMode {
-    /// Closest SwiftUI equivalent of a Krita composite op id; normal when there isn't one.
-    init(krita op: String) {
-        self = switch op {
-        case "multiply": .multiply
-        case "screen": .screen
-        case "overlay": .overlay
-        case "darken": .darken
-        case "lighten": .lighten
-        case "dodge": .colorDodge
-        case "burn": .colorBurn
-        case "hard_light": .hardLight
-        case "soft_light", "soft_light_svg": .softLight
-        case "diff": .difference
-        case "exclusion": .exclusion
-        case "hue": .hue
-        case "saturation": .saturation
-        case "color": .color
-        case "luminize": .luminosity
-        case "add": .plusLighter
-        default: .normal
         }
     }
 }

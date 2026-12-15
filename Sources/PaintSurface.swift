@@ -2,6 +2,7 @@ import BrushKit
 import CoreGraphics
 import FillKit
 import KraKit
+import Metal
 import Observation
 
 /// One input point of a stroke, already in image pixel coordinates.
@@ -37,8 +38,12 @@ final class PaintSurface {
 
     let format: SurfaceFormat
     /// counts pixel changes
-    @ObservationIgnored private(set) var revision = 0
+    private(set) var revision = 0
+    /// the area each recent revision changed
+    @ObservationIgnored private var damage: [(revision: Int, rect: CGRect)] = []
     @ObservationIgnored private let context: CGContext
+    /// the pixels as the GPU reads them, sharing the bitmap's memory; nil without a GPU
+    @ObservationIgnored let texture: MTLTexture?
     @ObservationIgnored private var stroke: Stroke?
     /// coverage of the stroke underway, shared by every surface
     private static var buffer = StrokeBuffer(width: 0, height: 0)
@@ -77,7 +82,12 @@ final class PaintSurface {
     }
 
     init?(image: CGImage, format: SurfaceFormat) {
-        guard let context = format.load(image) else { return nil }
+        let pixels = Self.pixels(width: image.width, height: image.height, format: format)
+        guard let context = pixels.map({ format.context(width: image.width, height: image.height,
+                                                        data: $0.buffer.contents(), bytesPerRow: $0.bytesPerRow) })
+                ?? format.context(width: image.width, height: image.height)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         // Flip once so every later draw uses top-left image coordinates.
         context.translateBy(x: 0, y: CGFloat(image.height))
         context.scaleBy(x: 1, y: -1)
@@ -87,6 +97,46 @@ final class PaintSurface {
         self.context = context
         self.snapshot = snapshot
         self.size = CGSize(width: image.width, height: image.height)
+        texture = pixels?.texture
+    }
+
+    private static let device = MTLCreateSystemDefaultDevice()
+
+    /// page-aligned memory a texture can share with the bitmap; nil without a GPU, and in the
+    /// simulator, which only makes textures over GPU-only memory
+    private static func pixels(width: Int, height: Int, format: SurfaceFormat)
+        -> (buffer: MTLBuffer, bytesPerRow: Int, texture: MTLTexture)? {
+        #if targetEnvironment(simulator)
+        return nil
+        #else
+        let pixelFormat: MTLPixelFormat = switch (format.bitsPerComponent, format.isFloat) {
+        case (32, _): .rgba32Float
+        case (16, true): .rgba16Float
+        case (16, false): .rgba16Unorm
+        default: .rgba8Unorm
+        }
+        guard let device, width > 0, height > 0 else { return nil }
+        let alignment = device.minimumLinearTextureAlignment(for: pixelFormat)
+        let bytesPerRow = (width * format.bytesPerPixel + alignment - 1) / alignment * alignment
+        let page = Int(getpagesize())
+        let length = (bytesPerRow * height + page - 1) / page * page
+        // anonymous pages start zeroed, so the layer starts transparent
+        let memory = mmap(nil, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0)
+        guard let memory, memory != MAP_FAILED else { return nil }
+        guard let buffer = device.makeBuffer(bytesNoCopy: memory, length: length, options: .storageModeShared,
+                                             deallocator: { memory, length in munmap(memory, length) })
+        else {
+            munmap(memory, length)
+            return nil
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .shaderRead
+        guard let texture = buffer.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: bytesPerRow)
+        else { return nil }
+        return (buffer, bytesPerRow, texture)
+        #endif
     }
 
     /// fully transparent, for a new layer
@@ -187,7 +237,7 @@ final class PaintSurface {
         context.setAlpha(opacity)
         context.setFillColor(stored(color))
         context.fill(rect)
-        refresh()
+        refresh(rect)
         return tile(from: before, in: rect)
     }
 
@@ -215,7 +265,7 @@ final class PaintSurface {
         context.clip()
         context.setBlendMode(.clear)
         context.fill(rect)
-        refresh()
+        refresh(rect)
         return (image, rect, before)
     }
 
@@ -230,7 +280,8 @@ final class PaintSurface {
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: -rect.width / 2, y: -rect.height / 2,
                                        width: rect.width, height: rect.height))
-        refresh()
+        // smoothing reaches a pixel past the box
+        refresh(rect.insetBy(dx: -1, dy: -1))
     }
 
     /// a copy of `image`'s pixels in `rect`, or nil if the rect is empty
@@ -274,7 +325,7 @@ final class PaintSurface {
                 tileRow.copyMemory(from: temp, byteCount: rowBytes)
             }
         }
-        refresh()
+        refresh(tile.rect)
     }
 
     // MARK: Dabs
@@ -383,7 +434,7 @@ final class PaintSurface {
         context.setBlendMode(stroke.erasing ? .destinationOut
                              : stroke.alphaLocked ? .sourceAtop : .normal)
         context.draw(painted, in: rect)
-        refresh()
+        refresh(rect)
     }
 
     /// `color` as its gray on a gray layer
@@ -392,8 +443,18 @@ final class PaintSurface {
         return color.converted(to: gray, intent: .defaultIntent, options: nil) ?? color
     }
 
-    private func refresh() {
+    /// the area changed since `revision`, in image pixels; nil when that's further back than the surface keeps
+    func changed(since revision: Int) -> CGRect? {
+        guard revision != self.revision else { return .null }
+        guard revision < self.revision, let oldest = damage.first, oldest.revision <= revision + 1 else { return nil }
+        return damage.filter { $0.revision > revision }.reduce(CGRect.null) { $0.union($1.rect) }
+    }
+
+    /// `rect` holds every pixel that changed
+    private func refresh(_ rect: CGRect) {
         revision += 1
+        damage.append((revision, rect.integral))
+        if damage.count > 32 { damage.removeFirst() }
         if let image = context.makeImage() { snapshot = image }
     }
 }

@@ -327,15 +327,12 @@ struct CanvasView: View {
         let hardPixels = displayScale >= 2 * pixelsPerPoint
         return ZStack {
             Checkerboard()
-            // Isolated, so blend modes and inherit alpha don't reach the checkerboard.
             if let preview = document.preview {
                 Image(decorative: preview, scale: 1)
                     .interpolation(hardPixels ? .none : .medium)
                     .resizable()
             } else {
-                LayerStackView(layers: stack.layers, stack: stack)
-                    .environment(\.hardPixels, hardPixels)
-                    .compositingGroup()
+                LayerComposite(stack: stack, hardPixels: hardPixels)
             }
             if let session = transforming {
                 SelectionOutline(area: session.movedArea, lasso: [],

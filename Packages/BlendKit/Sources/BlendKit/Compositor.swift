@@ -15,8 +15,9 @@ public struct Compositor: Sendable {
         ])
     }
 
-    /// `layers` top first, as a .kra lists them; `pixels` gives a layer's own pixels, nil for none
-    public func image(of layers: [Layer], size: CGSize, pixels: (Layer) -> CGImage?) -> CIImage {
+    /// `layers` top first, as a .kra lists them, drawn into a `size` image.
+    /// `pixels` gives a layer's own pixels in the document's encoding, nil for none
+    public func image(of layers: [Layer], size: CGSize, pixels: (Layer) -> CIImage?) -> CIImage {
         let extent = CGRect(origin: .zero, size: size)
         let clear = CIImage(color: .clear).cropped(to: extent)
 
@@ -28,7 +29,7 @@ public struct Compositor: Sendable {
                     if layer.passThrough { return composite(children, onto: below, opacity: opacity) }
                     source = composite(children, onto: clear, opacity: 1)
                 } else if let image = pixels(layer) {
-                    source = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
+                    source = image
                 } else {
                     return below
                 }
@@ -43,16 +44,32 @@ public struct Compositor: Sendable {
         return composite(layers, onto: clear, opacity: 1)
     }
 
-    public func render(_ layers: [Layer], size: CGSize, pixels: (Layer) -> CGImage?) -> CGImage? {
+    /// `image` as a bitmap at the document's depth, tagged with its colour space
+    public func render(_ image: CIImage) -> CGImage? {
         let format: CIFormat = switch (self.format.bitsPerComponent, self.format.isFloat) {
         case (32, _): .RGBAf
         case (16, true): .RGBAh
         case (16, false): .RGBA16
         default: .RGBA8
         }
-        return context.createCGImage(image(of: layers, size: size, pixels: pixels),
-                                     from: CGRect(origin: .zero, size: size),
-                                     format: format, colorSpace: self.format.space)
+        return context.createCGImage(image, from: image.extent, format: format, colorSpace: self.format.space)
+    }
+
+    /// `image` drawn into a GPU target the same size, like a view's drawable; only `rect` when given,
+    /// in Core Image's bottom-left coordinates
+    public func draw(_ image: CIImage, in rect: CGRect? = nil, to destination: CIRenderDestination) throws {
+        if let rect {
+            try context.startTask(toRender: image, from: rect, to: destination, at: rect.origin)
+        } else {
+            try context.startTask(toRender: image, to: destination)
+        }
+    }
+}
+
+extension CIImage {
+    /// `image`'s stored values as they are, the way the compositor blends them
+    public convenience init(encoded image: CGImage) {
+        self.init(cgImage: image, options: [.colorSpace: NSNull()])
     }
 }
 
@@ -67,8 +84,9 @@ extension KraArchive {
         let format = images.values.first.map(SurfaceFormat.init(of:))
             ?? SurfaceFormat(bitsPerComponent: 8, isFloat: false,
                              space: colorSpace(of: document) ?? SurfaceFormat.standard.space)
-        return Compositor(format: format).render(
-            document.layers, size: CGSize(width: document.width, height: document.height),
-            pixels: { images[$0.id] })
+        let compositor = Compositor(format: format)
+        return compositor.render(compositor.image(
+            of: document.layers, size: CGSize(width: document.width, height: document.height),
+            pixels: { images[$0.id].map(CIImage.init(encoded:)) }))
     }
 }

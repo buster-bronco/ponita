@@ -19,6 +19,7 @@ xcuserdata/
 # --- Swift Package Manager ---
 .build/
 .swiftpm/
+Packages/BlendKit/Package.resolved
 
 # --- VS Code / sourcekit-lsp tooling ---
 # buildServer.json is written by xcode-build-server and contains absolute paths

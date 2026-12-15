@@ -13,6 +13,8 @@ packages:
     path: Packages/BrushKit
   LibraryKit:
     path: Packages/LibraryKit
+  BlendKit:
+    path: Packages/BlendKit
 
 targets:
   Ponita:
@@ -28,6 +30,8 @@ targets:
       - package: FillKit
       - package: BrushKit
       - package: LibraryKit
+      - package: BlendKit
+        product: BlendKit
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad
