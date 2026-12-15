@@ -14,28 +14,31 @@ struct BrushList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(brushes) { brush in
-                let isSelected = brush.id == selection
-                HStack {
-                    Label(brush.name, systemImage: brush.compositeOp == "erase" ? "eraser" : "paintbrush.pointed")
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(Int(brush.diameter.rounded())) px")
-                        // secondary gray is too faint on the selection gray
-                        .foregroundStyle(isSelected ? .primary : .secondary)
+            ScrollViewReader { proxy in
+                List(brushes) { brush in
+                    let isSelected = brush.id == selection
+                    HStack {
+                        Label(brush.name, systemImage: brush.compositeOp == "erase" ? "eraser" : "paintbrush.pointed")
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(Int(brush.diameter.rounded())) px")
+                            // secondary gray is too faint on the selection gray
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .fontWeight(isSelected ? .bold : nil)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selection = brush.id }
+                    // same neutral highlight as the layer docker
+                    .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
+                    // full swipe opens the sheet straight away
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Edit Brush", systemImage: "slider.horizontal.3") { inspecting = brush.id }
+                            // swipe buttons fill with the tint, and the list's primary tint is white in dark mode
+                            .tint(.blue)
+                    }
                 }
-                .foregroundStyle(.primary)
-                .fontWeight(isSelected ? .bold : nil)
-                .contentShape(Rectangle())
-                .onTapGesture { selection = brush.id }
-                // same neutral highlight as the layer docker
-                .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
-                // full swipe opens the sheet straight away
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button("Edit Brush", systemImage: "slider.horizontal.3") { inspecting = brush.id }
-                        // swipe buttons fill with the tint, and the list's primary tint is white in dark mode
-                        .tint(.blue)
-                }
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
             }
             .sheet(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
                 if let brush = brushes.first(where: { $0.id == inspecting }) {
