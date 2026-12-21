@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// system slider that takes a touch anywhere on its track
+/// slider that takes a touch anywhere on its track
 struct TrackSlider: UIViewRepresentable {
     @Binding var value: CGFloat
     let range: ClosedRange<CGFloat>
@@ -14,20 +14,17 @@ struct TrackSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> SliderTouchArea { SliderTouchArea() }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView area: SliderTouchArea, context: Context) -> CGSize? {
-        let fit = area.slider.sizeThatFits(.zero)
-        return CGSize(width: proposal.width ?? fit.width, height: fit.height)
+        CGSize(width: proposal.width ?? 120, height: SliderTouchArea.height)
     }
 
     func updateUIView(_ area: SliderTouchArea, context: Context) {
         area.onChange = { value = CGFloat($0) }
         area.onEditing = onEditingChanged
-        let slider = area.slider
-        slider.minimumValue = Float(range.lowerBound)
-        slider.maximumValue = Float(range.upperBound)
-        if slider.value != Float(value) { slider.value = Float(value) }
-        slider.isEnabled = context.environment.isEnabled
-        slider.accessibilityLabel = label
-        slider.accessibilityValue = valueText
+        area.range = Float(range.lowerBound)...Float(range.upperBound)
+        if area.value != Float(value) { area.value = Float(value) }
+        area.isEnabled = context.environment.isEnabled
+        area.accessibilityLabel = label
+        area.accessibilityValue = valueText
     }
 
     static func dismantleUIView(_ area: SliderTouchArea, coordinator: ()) {
@@ -36,24 +33,38 @@ struct TrackSlider: UIViewRepresentable {
     }
 }
 
-/// draws a `UISlider` and tracks touches itself
+/// draws a flat track and thumb and tracks touches itself
 final class SliderTouchArea: UIView {
-    let slider = UISlider()
+    static let height: CGFloat = 32
+    private static let thumbSize: CGFloat = 22
+    private static let trackHeight: CGFloat = 4
+
     var onChange: (Float) -> Void = { _ in }
     var onEditing: (Bool) -> Void = { _ in }
+    var range: ClosedRange<Float> = 0...1 { didSet { setNeedsLayout() } }
+    var value: Float = 0 { didSet { setNeedsLayout() } }
+    var isEnabled = true { didSet { alpha = isEnabled ? 1 : 0.4 } }
     private var isEditing = false
     /// value before the touch, put back when the touch is cancelled
     private var before: Float = 0
     /// finger's offset from the thumb centre, for a touch that began on the thumb
     private var grab: CGFloat = 0
 
+    private let track = CALayer()
+    private let filled = CALayer()
+    private let thumb = CALayer()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        slider.frame = bounds
-        slider.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // VoiceOver adjustments
-        slider.addTarget(self, action: #selector(adjusted), for: .valueChanged)
-        addSubview(slider)
+        for layer in [track, filled, thumb] { self.layer.addSublayer(layer) }
+        thumb.shadowOpacity = 0.25
+        thumb.shadowRadius = 2
+        thumb.shadowOffset = CGSize(width: 0, height: 1)
+        isAccessibilityElement = true
+        accessibilityTraits = .adjustable
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (area: SliderTouchArea, _) in
+            area.setNeedsLayout()
+        }
     }
 
     @available(*, unavailable)
@@ -65,28 +76,65 @@ final class SliderTouchArea: UIView {
         onEditing(editing)
     }
 
-    @objc private func adjusted() {
+    /// thumb centre's travel, inset so the thumb stays inside the bounds
+    private var travel: ClosedRange<CGFloat> {
+        let inset = Self.thumbSize / 2
+        return bounds.minX + inset...max(bounds.minX + inset, bounds.maxX - inset)
+    }
+
+    private var fraction: CGFloat {
+        let span = range.upperBound - range.lowerBound
+        return span > 0 ? CGFloat(min(max((value - range.lowerBound) / span, 0), 1)) : 0
+    }
+
+    private var thumbCenter: CGFloat {
+        travel.lowerBound + fraction * (travel.upperBound - travel.lowerBound)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let midY = bounds.midY
+        let lineHeight = Self.trackHeight
+        track.frame = CGRect(x: travel.lowerBound, y: midY - lineHeight / 2,
+                             width: travel.upperBound - travel.lowerBound, height: lineHeight)
+        track.cornerRadius = lineHeight / 2
+        track.backgroundColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+        filled.frame = CGRect(x: travel.lowerBound, y: track.frame.minY,
+                              width: thumbCenter - travel.lowerBound, height: lineHeight)
+        filled.cornerRadius = lineHeight / 2
+        filled.backgroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+        let size = Self.thumbSize
+        thumb.frame = CGRect(x: thumbCenter - size / 2, y: midY - size / 2, width: size, height: size)
+        thumb.cornerRadius = size / 2
+        thumb.backgroundColor = UIColor.white.cgColor
+        thumb.borderWidth = 0.5
+        thumb.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
+    }
+
+    private func set(_ newValue: Float) {
+        value = min(max(newValue, range.lowerBound), range.upperBound)
+        onChange(value)
+    }
+
+    // VoiceOver adjustments, a tenth of the range each
+    override func accessibilityIncrement() { adjust(by: 0.1) }
+    override func accessibilityDecrement() { adjust(by: -0.1) }
+
+    private func adjust(by step: Float) {
+        guard isEnabled else { return }
         setEditing(true)
-        onChange(slider.value)
+        set(value + step * (range.upperBound - range.lowerBound))
         setEditing(false)
     }
 
-    private func thumb(at value: Float) -> CGRect {
-        slider.thumbRect(forBounds: slider.bounds, trackRect: slider.trackRect(forBounds: slider.bounds), value: value)
-    }
-
     private func move(to touch: UITouch) {
-        // thumb centre at either end of its travel
-        let low = thumb(at: slider.minimumValue).midX
-        let high = thumb(at: slider.maximumValue).midX
-        let fraction = Float(min(max((touch.location(in: slider).x - grab - low) / (high - low), 0), 1))
-        slider.value = slider.minimumValue + fraction * (slider.maximumValue - slider.minimumValue)
-        onChange(slider.value)
-    }
-
-    // takes every touch in place of the slider
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        self.point(inside: point, with: event) ? self : nil
+        let span = travel.upperBound - travel.lowerBound
+        guard span > 0 else { return }
+        let fraction = Float(min(max((touch.location(in: self).x - grab - travel.lowerBound) / span, 0), 1))
+        set(range.lowerBound + fraction * (range.upperBound - range.lowerBound))
     }
 
     // no pan or scroll starts while a touch is down
@@ -95,14 +143,13 @@ final class SliderTouchArea: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard slider.isEnabled, let touch = touches.first else { return }
-        before = slider.value
+        guard isEnabled, let touch = touches.first else { return }
+        before = value
         // the edit opens on the value from before the touch
         setEditing(true)
-        let point = touch.location(in: slider)
-        let thumb = thumb(at: slider.value)
-        if thumb.contains(point) {
-            grab = point.x - thumb.midX
+        let x = touch.location(in: self).x
+        if abs(x - thumbCenter) <= Self.thumbSize / 2 {
+            grab = x - thumbCenter
         } else {
             grab = 0
             move(to: touch)
@@ -119,10 +166,7 @@ final class SliderTouchArea: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if isEditing, slider.value != before {
-            slider.value = before
-            onChange(before)
-        }
+        if isEditing, value != before { set(before) }
         setEditing(false)
     }
 }

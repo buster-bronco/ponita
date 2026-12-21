@@ -13,11 +13,9 @@ struct MarqueeOptions: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            Picker("Lasso Mode", selection: $mode) {
-                Text("Add").tag(SelectionMode.add)
-                Text("Subtract").tag(SelectionMode.subtract)
+            ChromeSegmented(title: "Lasso Mode", selection: $mode, options: [.add, .subtract]) { mode in
+                Text(mode == .add ? "Add" : "Subtract")
             }
-            .pickerStyle(.segmented)
             .fixedSize()
             Button("Deselect", systemImage: "xmark.circle", action: deselect)
                 .disabled(!hasSelection)
@@ -28,6 +26,7 @@ struct MarqueeOptions: View {
             .disabled(!hasSelection || !canLift)
         }
         .labelStyle(.titleAndIcon)
+        .buttonStyle(.chrome)
     }
 }
 
@@ -57,23 +56,13 @@ struct BrushBar: View {
                 BrushControls(brush: $brush)
                     .frame(width: 360)
             }
-            let isErasing = presetErases || erasing
-            Button {
-                erasing.toggle()
-            } label: {
-                Image(systemName: isErasing ? "eraser.fill" : "eraser")
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .foregroundStyle(isErasing ? Color(uiColor: .systemBackground) : .primary)
-                    .background(isErasing ? Color.primary : .clear, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Eraser")
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityValue(isErasing ? "On" : "Off")
-            .disabled(presetErases)
+            Toggle("Eraser", systemImage: "eraser",
+                   isOn: Binding(get: { presetErases || erasing }, set: { erasing = $0 }))
+                .toggleStyle(.chrome)
+                .labelStyle(.iconOnly)
+                .disabled(presetErases)
         }
+        .buttonStyle(.chrome)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -102,13 +91,14 @@ struct TransformOptions: View {
                        systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down",
                        isOn: $flipY)
             }
-            .toggleStyle(.button)
+            .toggleStyle(.chrome)
             .labelStyle(.iconOnly)
             Button("Cancel", role: .cancel, action: cancel)
             Button("Apply", systemImage: "checkmark", action: apply)
                 .labelStyle(.titleAndIcon)
                 .fontWeight(.semibold)
         }
+        .buttonStyle(.chrome)
         .fixedSize()
     }
 }
@@ -182,12 +172,10 @@ struct FillBar: View {
             }
             .accessibilityLabel(expanded ? "Hide Fill Controls" : "Show Fill Controls")
             if expanded {
-                Picker("Fill Mode", selection: $options.mode) {
-                    ForEach(FillMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.icon).tag(mode)
-                    }
+                ChromeSegmented(title: "Fill Mode", selection: $options.mode,
+                                options: Array(FillMode.allCases)) { mode in
+                    Label(mode.title, systemImage: mode.icon)
                 }
-                .pickerStyle(.segmented)
                 .labelStyle(.iconOnly)
                 .fixedSize()
                 if options.mode == .lasso {
@@ -206,6 +194,7 @@ struct FillBar: View {
                                 Toggle("Fill Narrow Areas", isOn: $options.lasso.fillsNarrowAreas)
                                 Toggle("Anti-aliasing", isOn: $options.lasso.antialias)
                             }
+                            .toggleStyle(.chromeSwitch)
                             .frame(width: 380, height: 320)
                             .presentationCompactAdaptation(.popover)
                         }
@@ -256,12 +245,14 @@ struct FillBar: View {
                                         .disabled(options.region.feather > 0)
                                 }
                             }
+                            .toggleStyle(.chromeSwitch)
                             .frame(width: 380, height: 420)
                             .presentationCompactAdaptation(.popover)
                         }
                 }
             }
         }
+        .buttonStyle(.chrome)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
