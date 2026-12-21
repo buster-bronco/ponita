@@ -45,6 +45,7 @@ struct CanvasView: View {
     /// stroke smoothing for every brush, 0…1
     @AppStorage("brushSmoothing") private var smoothing = 0.0
     @AppStorage("paintColors") private var storedColors = Data()
+    @AppStorage("sidebarSide") private var sidebarSide = SidebarSide.left
     private var colors: Binding<PaintColors> {
         Binding {
             (try? JSONDecoder().decode(PaintColors.self, from: storedColors)) ?? PaintColors()
@@ -133,84 +134,6 @@ struct CanvasView: View {
             navigate { _ in }
         }
         .contentShape(Rectangle())
-        // an overlay, so showing it doesn't resize the container and move the canvas
-        .overlay(alignment: .bottom) {
-            if document?.readOnly != nil || document == nil {
-                EmptyView()
-            } else if tool == .brush, let index = brushes.firstIndex(where: { $0.id == brushID }) {
-                BrushBar(brush: $brushes[index], erasing: $erasing)
-                    .padding(.bottom, 16)
-            } else if tool == .fill {
-                VStack {
-                    if let fillMiss {
-                        Text(fillMiss.message)
-                            .font(.footnote)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.regularMaterial, in: Capsule())
-                            .task {
-                                try? await Task.sleep(for: .seconds(4))
-                                self.fillMiss = nil
-                            }
-                    }
-                    FillBar(options: fillOptions)
-                }
-                .padding(.bottom, 16)
-            } else if let document, tool == .marquee {
-                Group {
-                    if let surface = transforming?.surface {
-                        TransformOptions(
-                            lockWidth: $lockWidth, lockHeight: $lockHeight,
-                            flipX: Binding(get: { surface.floating?.box.flipX ?? false },
-                                           set: { surface.floating?.box.flipX = $0 }),
-                            flipY: Binding(get: { surface.floating?.box.flipY ?? false },
-                                           set: { surface.floating?.box.flipY = $0 }),
-                            cancel: cancelTransform,
-                            apply: { applyTransform(document) })
-                    } else {
-                        MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
-                                       canLift: document.stack.paintTarget(for: document.selection) != nil,
-                                       deselect: { document.select(nil) },
-                                       cut: { cutToNewLayer(document) },
-                                       transform: { beginTransform(document) })
-                    }
-                }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .tint(.primary)
-                    .padding(.bottom, 16)
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if let document, document.readOnly == nil {
-                HStack {
-                    Button { showingTimeline.toggle() } label: {
-                        Label { Text("\(document.time)").monospacedDigit() } icon: {
-                            Image(systemName: "film.stack")
-                        }
-                    }
-                    .accessibilityLabel("Timeline, frame \(document.time)")
-                    .popover(isPresented: $showingTimeline, arrowEdge: .bottom) {
-                        FramesPanel()
-                            .environment(document)
-                            .frame(width: 500)
-                            .presentationCompactAdaptation(.popover)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .tint(.primary)
-                .padding(16)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if let document, document.readOnly == nil {
-                ColorPill(colors: colors, showingPicker: $showingColors)
-                    .padding(16)
-            }
-        }
         .renaming($renaming) { _, new in file.url = new }
         .sheet(item: $sharing) { ShareSheet(files: $0) }
         .alert("Save as Copy", isPresented: Binding(get: { copyName != nil }, set: { if !$0 { copyName = nil } })) {
@@ -267,7 +190,83 @@ struct CanvasView: View {
                 app.endBackgroundTask(task)
             }
         }
+        .overlay(alignment: sidebarSide == .left ? .leading : .trailing) {
+            if let document, document.readOnly == nil, tool == .brush,
+               let index = brushes.firstIndex(where: { $0.id == brushID }) {
+                BrushSidebar(brush: $brushes[index], erasing: $erasing, side: sidebarSide)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 16)
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+    }
+
+    /// timeline, the tool's options, colours; reserves one line and grows upward over the canvas
+    @ViewBuilder
+    private var bottomBar: some View {
+        if let document, document.readOnly == nil {
+            Color.clear
+                .frame(height: Chrome.bottomBar)
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 8) {
+                        if let fillMiss, tool == .fill {
+                            Text(fillMiss.message)
+                                .font(.footnote)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Chrome.fill, in: Capsule())
+                                .overlay { Capsule().strokeBorder(Chrome.line) }
+                                .task {
+                                    try? await Task.sleep(for: .seconds(4))
+                                    self.fillMiss = nil
+                                }
+                        }
+                        BottomBar {
+                            Button { showingTimeline.toggle() } label: {
+                                Label { Text("\(document.time)").monospacedDigit() } icon: {
+                                    Image(systemName: "film.stack")
+                                }
+                            }
+                            .labelStyle(.titleAndIcon)
+                            .accessibilityLabel("Timeline, frame \(document.time)")
+                            .popover(isPresented: $showingTimeline, arrowEdge: .bottom) {
+                                FramesPanel()
+                                    .environment(document)
+                                    .frame(width: 500)
+                                    .presentationCompactAdaptation(.popover)
+                            }
+                        } middle: {
+                            switch tool {
+                            case .brush:
+                                Spacer()
+                            case .fill:
+                                FillBar(options: fillOptions)
+                            case .marquee:
+                                if let surface = transforming?.surface {
+                                    TransformOptions(
+                                        lockWidth: $lockWidth, lockHeight: $lockHeight,
+                                        flipX: Binding(get: { surface.floating?.box.flipX ?? false },
+                                                       set: { surface.floating?.box.flipX = $0 }),
+                                        flipY: Binding(get: { surface.floating?.box.flipY ?? false },
+                                                       set: { surface.floating?.box.flipY = $0 }),
+                                        cancel: cancelTransform,
+                                        apply: { applyTransform(document) })
+                                } else {
+                                    MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
+                                                   canLift: document.stack.paintTarget(for: document.selection) != nil,
+                                                   deselect: { document.select(nil) },
+                                                   cut: { cutToNewLayer(document) },
+                                                   transform: { beginTransform(document) })
+                                }
+                            }
+                        } trailing: {
+                            ColorPill(colors: colors, showingPicker: $showingColors)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+        }
     }
 
     /// editing on the leading side, painting on the trailing side

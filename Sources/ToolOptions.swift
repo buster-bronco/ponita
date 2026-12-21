@@ -12,6 +12,14 @@ struct MarqueeOptions: View {
     let transform: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row.labelStyle(.titleAndIcon)
+            row.labelStyle(.iconOnly)
+        }
+        .buttonStyle(.chrome)
+    }
+
+    private var row: some View {
         HStack(spacing: 16) {
             ChromeSegmented(title: "Lasso Mode", selection: $mode, options: [.add, .subtract]) { mode in
                 Text(mode == .add ? "Add" : "Subtract")
@@ -25,48 +33,62 @@ struct MarqueeOptions: View {
             }
             .disabled(!hasSelection || !canLift)
         }
-        .labelStyle(.titleAndIcon)
-        .buttonStyle(.chrome)
+        .fixedSize()
     }
 }
 
-/// the brush tool's options: eraser mode, size and opacity; collapses to a size pill
-struct BrushBar: View {
+/// edge column of tall size and opacity sliders around the eraser, with the value beside the one in use
+struct BrushSidebar: View {
     @Binding var brush: Brush
     @Binding var erasing: Bool
-    @AppStorage("brushBarExpanded") private var expanded = true
+    /// the screen edge it sits on
+    let side: SidebarSide
+    @State private var editing: Field?
+
+    private enum Field { case size, opacity }
 
     var body: some View {
         // an erase preset erases regardless, so the toggle stays on
         let presetErases = brush.compositeOp == "erase"
-        HStack(spacing: 12) {
-            Button {
-                withAnimation(.snappy) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                    if !expanded {
-                        Text("\(Int(brush.diameter.rounded())) px")
-                            .monospacedDigit()
-                    }
-                }
-            }
-            .accessibilityLabel(expanded ? "Hide Brush Controls" : "Show Brush Controls")
-            if expanded {
-                BrushControls(brush: $brush)
-                    .frame(width: 360)
-            }
+        VStack(spacing: 4) {
+            slider(.size, value: BrushControls.logDiameter($brush), range: BrushControls.logSizeRange,
+                   label: "Size", text: BrushControls.sizeText(brush))
             Toggle("Eraser", systemImage: "eraser",
                    isOn: Binding(get: { presetErases || erasing }, set: { erasing = $0 }))
                 .toggleStyle(.chrome)
                 .labelStyle(.iconOnly)
                 .disabled(presetErases)
+            slider(.opacity, value: $brush.opacity, range: 0...1,
+                   label: "Opacity", text: BrushControls.opacityText(brush))
         }
-        .buttonStyle(.chrome)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .tint(.primary)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 4)
+        .background(Chrome.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Chrome.line) }
+    }
+
+    private func slider(_ field: Field, value: Binding<CGFloat>, range: ClosedRange<CGFloat>,
+                        label: String, text: String) -> some View {
+        TrackSlider(value: value, range: range, label: label, valueText: text, axis: .vertical) {
+            editing = $0 ? field : nil
+        }
+        .frame(width: Chrome.target)
+        .frame(minHeight: 80, maxHeight: 180)
+        .overlay(alignment: side == .left ? .leading : .trailing) {
+            if editing == field {
+                Text(text)
+                    .monospacedDigit()
+                    .fixedSize()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Chrome.fill, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Chrome.line) }
+                    // beside the column, clear of the finger
+                    .offset(x: side == .left ? Chrome.target + 16 : -(Chrome.target + 16))
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -103,10 +125,9 @@ struct TransformOptions: View {
     }
 }
 
-/// the fill tool's options, laid out like the brush bar; collapses to the fill mode's icon
+/// the fill tool's options; the mode picker takes its own row when narrow
 struct FillBar: View {
     @Binding var options: FillOptions
-    @AppStorage("fillBarExpanded") private var expanded = true
     @State private var showingMore = false
     @State private var showingLabels = false
     private let labels = Layer.ColorLabel.allCases.filter { $0 != .none }
@@ -161,102 +182,102 @@ struct FillBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                withAnimation(.snappy) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                    if !expanded { Image(systemName: options.mode.icon) }
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                modePicker
+                modeOptions
             }
-            .accessibilityLabel(expanded ? "Hide Fill Controls" : "Show Fill Controls")
-            if expanded {
-                ChromeSegmented(title: "Fill Mode", selection: $options.mode,
-                                options: Array(FillMode.allCases)) { mode in
-                    Label(mode.title, systemImage: mode.icon)
-                }
-                .labelStyle(.iconOnly)
-                .fixedSize()
-                if options.mode == .lasso {
-                    slider("Close Gaps", value: gap, range: 0...64, text: "\(options.lasso.gap)")
-                    labelsButton
-                    Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
-                        .labelStyle(.iconOnly)
-                        .popover(isPresented: $showingMore) {
-                            Form {
-                                Toggle("Expand Under Line Art Automatically", isOn: autoExpand)
-                                SliderRow(title: "Expand", value: expand, range: 0...64,
-                                          text: "\(options.lasso.reach) px")
-                                    .disabled(options.lasso.expand == nil)
-                                SliderRow(title: "Line Art", value: lineThreshold, range: 0...99,
-                                          text: "\(options.lasso.lineThreshold)%")
-                                Toggle("Fill Narrow Areas", isOn: $options.lasso.fillsNarrowAreas)
-                                Toggle("Anti-aliasing", isOn: $options.lasso.antialias)
-                            }
-                            .toggleStyle(.chromeSwitch)
-                            .frame(width: 380, height: 320)
-                            .presentationCompactAdaptation(.popover)
-                        }
-                } else if options.mode != .selection {
-                    slider("Threshold", value: threshold, range: 1...100, text: "\(options.region.threshold)")
-                    Menu {
-                        Picker("Reference", selection: $options.reference) {
-                            ForEach(FillReference.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                        }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: options.reference.icon)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .imageScale(.small)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityLabel("Reference")
-                    .accessibilityValue(options.reference.title)
-                    .fixedSize()
-                    if options.reference == .labeled { labelsButton }
-                    Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
-                        .labelStyle(.iconOnly)
-                        .popover(isPresented: $showingMore) {
-                            Form {
-                                SliderRow(title: "Spread", value: spread, range: 0...100,
-                                          text: "\(options.region.spread)%")
-                                if options.mode == .contiguous {
-                                    SliderRow(title: "Close Gap", value: closeGap, range: 0...32,
-                                              text: "\(options.region.gap) px")
-                                    Picker("Fill Extent", selection: $options.untilBoundaryColor) {
-                                        Text("Similar Pixels").tag(false)
-                                        Text("Until Boundary Color").tag(true)
-                                    }
-                                    if options.untilBoundaryColor {
-                                        ColorPicker("Boundary Color", selection: boundaryColor, supportsOpacity: false)
-                                    }
-                                }
-                                Toggle("Use Selection as Boundary", isOn: $options.useSelectionAsBoundary)
-                                Section("Adjustments") {
-                                    SliderRow(title: "Grow", value: grow, range: -40...40,
-                                              text: "\(options.region.grow) px")
-                                    Toggle("Stop Growing at Darkest Pixels", isOn: $options.region.stopsAtDarkest)
-                                        .disabled(options.region.grow <= 0)
-                                    SliderRow(title: "Feather", value: feather, range: 0...40,
-                                              text: "\(options.region.feather) px")
-                                    Toggle("Anti-aliasing", isOn: $options.region.antialias)
-                                        .disabled(options.region.feather > 0)
-                                }
-                            }
-                            .toggleStyle(.chromeSwitch)
-                            .frame(width: 380, height: 420)
-                            .presentationCompactAdaptation(.popover)
-                        }
-                }
+            VStack(spacing: 0) {
+                modePicker
+                HStack(spacing: 12) { modeOptions }
             }
         }
         .buttonStyle(.chrome)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .tint(.primary)
+    }
+
+    private var modePicker: some View {
+        ChromeSegmented(title: "Fill Mode", selection: $options.mode,
+                        options: Array(FillMode.allCases)) { mode in
+            Label(mode.title, systemImage: mode.icon)
+        }
+        .labelStyle(.iconOnly)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var modeOptions: some View {
+        if options.mode == .lasso {
+            slider("Close Gaps", value: gap, range: 0...64, text: "\(options.lasso.gap)")
+            labelsButton
+            Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
+                .labelStyle(.iconOnly)
+                .popover(isPresented: $showingMore) {
+                    Form {
+                        Toggle("Expand Under Line Art Automatically", isOn: autoExpand)
+                        SliderRow(title: "Expand", value: expand, range: 0...64,
+                                  text: "\(options.lasso.reach) px")
+                            .disabled(options.lasso.expand == nil)
+                        SliderRow(title: "Line Art", value: lineThreshold, range: 0...99,
+                                  text: "\(options.lasso.lineThreshold)%")
+                        Toggle("Fill Narrow Areas", isOn: $options.lasso.fillsNarrowAreas)
+                        Toggle("Anti-aliasing", isOn: $options.lasso.antialias)
+                    }
+                    .toggleStyle(.chromeSwitch)
+                    .frame(width: 380, height: 320)
+                    .presentationCompactAdaptation(.popover)
+                }
+        } else if options.mode != .selection {
+            slider("Threshold", value: threshold, range: 1...100, text: "\(options.region.threshold)")
+            Menu {
+                Picker("Reference", selection: $options.reference) {
+                    ForEach(FillReference.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: options.reference.icon)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityLabel("Reference")
+            .accessibilityValue(options.reference.title)
+            .fixedSize()
+            if options.reference == .labeled { labelsButton }
+            Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
+                .labelStyle(.iconOnly)
+                .popover(isPresented: $showingMore) {
+                    Form {
+                        SliderRow(title: "Spread", value: spread, range: 0...100,
+                                  text: "\(options.region.spread)%")
+                        if options.mode == .contiguous {
+                            SliderRow(title: "Close Gap", value: closeGap, range: 0...32,
+                                      text: "\(options.region.gap) px")
+                            Picker("Fill Extent", selection: $options.untilBoundaryColor) {
+                                Text("Similar Pixels").tag(false)
+                                Text("Until Boundary Color").tag(true)
+                            }
+                            if options.untilBoundaryColor {
+                                ColorPicker("Boundary Color", selection: boundaryColor, supportsOpacity: false)
+                            }
+                        }
+                        Toggle("Use Selection as Boundary", isOn: $options.useSelectionAsBoundary)
+                        Section("Adjustments") {
+                            SliderRow(title: "Grow", value: grow, range: -40...40,
+                                      text: "\(options.region.grow) px")
+                            Toggle("Stop Growing at Darkest Pixels", isOn: $options.region.stopsAtDarkest)
+                                .disabled(options.region.grow <= 0)
+                            SliderRow(title: "Feather", value: feather, range: 0...40,
+                                      text: "\(options.region.feather) px")
+                            Toggle("Anti-aliasing", isOn: $options.region.antialias)
+                                .disabled(options.region.feather > 0)
+                        }
+                    }
+                    .toggleStyle(.chromeSwitch)
+                    .frame(width: 380, height: 420)
+                    .presentationCompactAdaptation(.popover)
+                }
+        }
     }
 
     private func slider(_ title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>,

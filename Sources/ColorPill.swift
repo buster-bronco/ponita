@@ -10,8 +10,8 @@ struct ColorPill: View {
         HStack(spacing: -6) {
             Button { showingPicker.toggle() } label: {
                 swatch(colors.foreground, size: 24)
-                    .padding(.leading, 16)
-                    .padding(.vertical, 8)
+                    .padding(.leading, 8)
+                    .frame(minHeight: Chrome.target)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Foreground Color")
@@ -25,14 +25,13 @@ struct ColorPill: View {
                 colors = PaintColors(foreground: colors.background, background: colors.foreground)
             } label: {
                 swatch(colors.background, size: 18)
-                    .padding(.trailing, 16)
-                    .padding(.vertical, 8)
+                    .padding(.trailing, 8)
+                    .frame(minHeight: Chrome.target)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Swap Colors")
         }
         .buttonStyle(.plain)
-        .background(.regularMaterial, in: Capsule())
     }
 
     private func swatch(_ color: PaintColors.RGB, size: CGFloat) -> some View {

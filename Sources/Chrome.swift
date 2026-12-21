@@ -7,6 +7,8 @@ enum Chrome {
     static let line = Color(uiColor: .separator)
     static let ink = Color(uiColor: .label)
     static let target: CGFloat = 44
+    /// one line of the bottom bar
+    static let bottomBar: CGFloat = 56
 }
 
 /// icon or title button; a press dims it
@@ -146,6 +148,36 @@ struct TopBar<Leading: View, Trailing: View>: View {
         .frame(minHeight: 50)
         .background(Chrome.fill)
         .overlay(alignment: .bottom) {
+            Chrome.line.frame(height: 1 / displayScale)
+        }
+    }
+}
+
+/// full-width solid bar: leading group, centred middle, trailing group, hairline over it
+struct BottomBar<Leading: View, Middle: View, Trailing: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let middle: Middle
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) { leading }
+                .fixedSize()
+            middle
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 0) { trailing }
+                .fixedSize()
+        }
+        .buttonStyle(.chrome)
+        .toggleStyle(.chrome)
+        .tint(.primary)
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(minHeight: Chrome.bottomBar)
+        .background(Chrome.fill)
+        .overlay(alignment: .top) {
             Chrome.line.frame(height: 1 / displayScale)
         }
     }

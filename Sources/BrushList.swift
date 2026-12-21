@@ -70,24 +70,29 @@ struct BrushControls: View {
 
     static let sizeRange: ClosedRange<CGFloat> = 1...1000
 
-    /// Log scale, so small sizes get as much travel as big ones (like Krita's slider).
-    private var logDiameter: Binding<CGFloat> {
+    /// log of the diameter, so small sizes get as much travel as big ones (like Krita's slider)
+    static func logDiameter(_ brush: Binding<Brush>) -> Binding<CGFloat> {
         Binding {
-            log(brush.diameter)
+            log(brush.wrappedValue.diameter)
         } set: {
-            brush.diameter = min(max(exp($0).rounded(), Self.sizeRange.lowerBound),
-                                 Self.sizeRange.upperBound)
+            brush.wrappedValue.diameter = min(max(exp($0).rounded(), sizeRange.lowerBound), sizeRange.upperBound)
         }
+    }
+
+    static let logSizeRange = log(sizeRange.lowerBound)...log(sizeRange.upperBound)
+
+    static func sizeText(_ brush: Brush) -> String { "\(Int(brush.diameter.rounded())) px" }
+
+    static func opacityText(_ brush: Brush) -> String {
+        Double(brush.opacity).formatted(.percent.precision(.fractionLength(0)))
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            SliderRow(title: "Size", value: logDiameter,
-                      range: log(Self.sizeRange.lowerBound)...log(Self.sizeRange.upperBound),
-                      text: "\(Int(brush.diameter.rounded())) px", widestTitle: widestTitle)
+            SliderRow(title: "Size", value: Self.logDiameter($brush), range: Self.logSizeRange,
+                      text: Self.sizeText(brush), widestTitle: widestTitle)
             SliderRow(title: "Opacity", value: $brush.opacity, range: 0...1,
-                      text: Double(brush.opacity).formatted(.percent.precision(.fractionLength(0))),
-                      widestTitle: widestTitle)
+                      text: Self.opacityText(brush), widestTitle: widestTitle)
         }
     }
 }
