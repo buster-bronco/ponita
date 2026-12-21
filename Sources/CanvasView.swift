@@ -9,10 +9,13 @@ struct CanvasView: View {
     @State private var showingTimeline = false
     @State private var tool = Tool.brush
 
+    @State private var showingSettings = false
+
     let file: CanvasFile
+    /// back to the library
+    let close: () -> Void
     @Environment(FileOps.self) private var ops
     @Environment(CanvasCache.self) private var cache
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @State private var document: Document?
@@ -208,29 +211,6 @@ struct CanvasView: View {
                     .padding(16)
             }
         }
-        .navigationTitle(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
-        .navigationBarBackButtonHidden()
-        .toolbarTitleMenu {
-            Group {
-                if document?.readOnly == nil {
-                    Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
-                        .keyboardShortcut("s")
-                        .disabled(document?.hasUnsavedChanges != true)
-                    Button("Save as Copy…", systemImage: "plus.square.on.square") { copyName = file.name }
-                    Divider()
-                }
-                Button("Rename…", systemImage: "pencil") { renaming = file.url }
-                Button("Share .kra…", systemImage: "square.and.arrow.up") { Task { await shareKra() } }
-                Divider()
-                Button("Save to Photos", systemImage: "photo.badge.arrow.down") {
-                    Task { await export("Saving to Photos…", done: "Saved to Photos") { try await ExportFormat.png.saveToPhotos($0) } }
-                }
-                Button("Export PNG…", systemImage: "square.and.arrow.up.on.square") {
-                    Task { await export("Exporting…") { try sharing = SharedFiles(urls: [ExportFormat.png.file($0, named: file.name)]) } }
-                }
-            }
-            .disabled(busy || document == nil)
-        }
         .renaming($renaming) { _, new in file.url = new }
         .sheet(item: $sharing) { ShareSheet(files: $0) }
         .alert("Save as Copy", isPresented: Binding(get: { copyName != nil }, set: { if !$0 { copyName = nil } })) {
@@ -251,30 +231,19 @@ struct CanvasView: View {
             Text(fileFailure?.error.localizedDescription ?? "")
         }
         .toast($toast, systemImage: "checkmark.circle")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Ponita", systemImage: "chevron.backward") { Task { await save(leaving: true) } }
-                    .labelStyle(.titleAndIcon)
-                    .disabled(ops.busy != nil)
-            }
-            if let document {
-                toolbar(document)
-            }
-        }
         .alert("Couldn't Save", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }),
                presenting: saveFailure) { failure in
             Button("Retry") { Task { await save(leaving: failure.leaving) } }
             if failure.leaving {
                 Button("Discard Changes", role: .destructive) {
                     cache.clear()
-                    dismiss()
+                    close()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { failure in
             Text(failure.message)
         }
-        .navigationBarTitleDisplayMode(.inline)
         .gesture(FingerPanGesture { d in navigate { $0.pan(by: d) } })
         .gesture(FingerPinchGesture { factor, at in
             navigate { $0.zoom(by: factor, about: fromCenter(at), limits: zoomLimits) }
@@ -298,12 +267,23 @@ struct CanvasView: View {
                 app.endBackgroundTask(task)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
     }
 
-    @ToolbarContentBuilder
-    private func toolbar(_ document: Document) -> some ToolbarContent {
-        if document.readOnly == nil {
-            ToolbarItemGroup(placement: .automatic) {
+    /// editing on the leading side, painting on the trailing side
+    private var topBar: some View {
+        TopBar {
+            Button("Ponita", systemImage: "chevron.backward") { Task { await save(leaving: true) } }
+                .labelStyle(.titleAndIcon)
+                .disabled(ops.busy != nil)
+            titleMenu
+            if let document, let model = document.readOnly {
+                Text("\(model) · view only")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                fitButton
+            } else if let document {
                 Button("Undo", systemImage: "arrow.uturn.backward") { document.undo() }
                     .keyboardShortcut("z")
                     // mid-stroke, undo would swap pixels under the brush
@@ -314,25 +294,24 @@ struct CanvasView: View {
                     .disabled(!document.canRedo || busy)
                     .accessibilityLabel(["Redo", document.redoName].compactMap(\.self).joined(separator: " "))
                 fitButton
-                Group {
-                    // presets open from the brush once it's the active tool
-                    Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
-                        get: { tool == .brush },
-                        set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
-                        .popover(isPresented: $showingBrushes) {
-                            BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
-                                .frame(minWidth: 500, minHeight: 400)
-                                .presentationCompactAdaptation(.popover)
-                        }
-                    Toggle("Marquee", systemImage: "lasso", isOn: Binding(
-                        get: { tool == .marquee },
-                        set: { tool = $0 ? .marquee : .brush }))
-                    Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
-                        get: { tool == .fill },
-                        set: { tool = $0 ? .fill : .brush }))
-                }
-                .toggleStyle(.button)
-                .tint(.primary)
+            }
+        } trailing: {
+            if let document, document.readOnly == nil {
+                // presets open from the brush once it's the active tool
+                Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
+                    get: { tool == .brush },
+                    set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
+                    .popover(isPresented: $showingBrushes) {
+                        BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
+                            .frame(minWidth: 500, minHeight: 400)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                Toggle("Marquee", systemImage: "lasso", isOn: Binding(
+                    get: { tool == .marquee },
+                    set: { tool = $0 ? .marquee : .brush }))
+                Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
+                    get: { tool == .fill },
+                    set: { tool = $0 ? .fill : .brush }))
                 Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
                     .popover(isPresented: $showingLayers) {
                         LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
@@ -341,16 +320,49 @@ struct CanvasView: View {
                             .presentationCompactAdaptation(.popover)
                     }
             }
-        } else if let model = document.readOnly {
-            ToolbarItemGroup(placement: .automatic) {
-                Text("\(model) · view only")
-                    .font(.footnote)
+            Button("Settings", systemImage: "gearshape") { showingSettings.toggle() }
+                .popover(isPresented: $showingSettings) {
+                    SettingsPanel().presentationCompactAdaptation(.popover)
+                }
+        }
+    }
+
+    /// the file's name, with file actions under it
+    private var titleMenu: some View {
+        Menu {
+            Group {
+                if document?.readOnly == nil {
+                    Button("Save", systemImage: "square.and.arrow.down") { Task { await save() } }
+                        .keyboardShortcut("s")
+                        .disabled(document?.hasUnsavedChanges != true)
+                    Button("Save as Copy…", systemImage: "plus.square.on.square") { copyName = file.name }
+                    Divider()
+                }
+                Button("Rename…", systemImage: "pencil") { renaming = file.url }
+                Button("Share .kra…", systemImage: "square.and.arrow.up") { Task { await shareKra() } }
+                Divider()
+                Button("Save to Photos", systemImage: "photo.badge.arrow.down") {
+                    Task { await export("Saving to Photos…", done: "Saved to Photos") { try await ExportFormat.png.saveToPhotos($0) } }
+                }
+                Button("Export PNG…", systemImage: "square.and.arrow.up.on.square") {
+                    Task { await export("Exporting…") { try sharing = SharedFiles(urls: [ExportFormat.png.file($0, named: file.name)]) } }
+                }
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(busy || document == nil)
+        } label: {
+            HStack(spacing: 4) {
+                Text(document?.hasUnsavedChanges == true ? "• " + file.name : file.name)
+                    .font(.headline)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .padding(.leading, 8)
-                fitButton
             }
         }
+        .menuStyle(.button)
+        .accessibilityLabel(file.name)
+        .accessibilityHint("File actions")
     }
 
     private var fitButton: some View {
@@ -494,7 +506,7 @@ struct CanvasView: View {
                 }
             }
         }
-        if leaving { dismiss() }
+        if leaving { close() }
     }
 
     /// writes the canvas as it is now to a new file in the library named `name`, leaving this one as it was

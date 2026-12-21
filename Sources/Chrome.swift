@@ -5,6 +5,7 @@ import UIKit
 enum Chrome {
     static let fill = Color(uiColor: .secondarySystemBackground)
     static let line = Color(uiColor: .separator)
+    static let ink = Color(uiColor: .label)
     static let target: CGFloat = 44
 }
 
@@ -37,7 +38,7 @@ struct ChromeToggleStyle: ToggleStyle {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .foregroundStyle(configuration.isOn ? Color(uiColor: .systemBackground) : .primary)
-                .background(configuration.isOn ? Color.primary : .clear, in: Capsule())
+                .background(configuration.isOn ? Chrome.ink : .clear, in: Capsule())
                 .frame(minWidth: Chrome.target, minHeight: Chrome.target)
                 .contentShape(Rectangle())
         }
@@ -68,7 +69,7 @@ struct ChromeSwitchStyle: ToggleStyle {
                 configuration.label
                 Spacer()
                 Capsule()
-                    .fill(configuration.isOn ? Color.primary : Chrome.line)
+                    .fill(configuration.isOn ? Chrome.ink : Chrome.line)
                     .frame(width: 44, height: 26)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                         Circle()
@@ -106,7 +107,7 @@ struct ChromeSegmented<Value: Hashable, Segment: View>: View {
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
                         .foregroundStyle(isOn ? Color(uiColor: .systemBackground) : .primary)
-                        .background(isOn ? Color.primary : .clear, in: Capsule())
+                        .background(isOn ? Chrome.ink : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -120,6 +121,32 @@ struct ChromeSegmented<Value: Hashable, Segment: View>: View {
             Picker(title, selection: $selection) {
                 ForEach(options, id: \.self) { segment($0).tag($0) }
             }
+        }
+    }
+}
+
+/// full-width solid bar: leading group, then trailing group pinned to the end, hairline under it
+struct TopBar<Leading: View, Trailing: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) { leading }
+            Spacer(minLength: 8)
+            HStack(spacing: 0) { trailing }
+                .fixedSize()
+        }
+        .buttonStyle(.chrome)
+        .toggleStyle(.chrome)
+        .labelStyle(.iconOnly)
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 50)
+        .background(Chrome.fill)
+        .overlay(alignment: .bottom) {
+            Chrome.line.frame(height: 1 / displayScale)
         }
     }
 }
