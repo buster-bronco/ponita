@@ -299,10 +299,10 @@ struct CanvasView: View {
                 Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
                     get: { tool == .brush },
                     set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
-                    .popover(isPresented: $showingBrushes) {
+                    .panel(isPresented: $showingBrushes) {
                         BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
-                            .frame(minWidth: 500, minHeight: 400)
-                            .presentationCompactAdaptation(.popover)
+                            .frame(minWidth: 320, idealWidth: 500, maxWidth: 500)
+                            .frame(minHeight: 300, idealHeight: 560, maxHeight: 560)
                     }
                 Toggle("Marquee", systemImage: "lasso", isOn: Binding(
                     get: { tool == .marquee },
@@ -311,11 +311,11 @@ struct CanvasView: View {
                     get: { tool == .fill },
                     set: { tool = $0 ? .fill : .brush }))
                 Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
-                    .popover(isPresented: $showingLayers) {
+                    .panel(isPresented: $showingLayers) {
                         LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
                             .environment(document)
-                            .frame(minWidth: 500, minHeight: 600)
-                            .presentationCompactAdaptation(.popover)
+                            .frame(minWidth: 320, idealWidth: 500, maxWidth: 500)
+                            .frame(minHeight: 300, idealHeight: 680, maxHeight: 680)
                     }
             }
             Button("Settings", systemImage: "gearshape") { showingSettings.toggle() }

@@ -65,7 +65,7 @@ struct LayerList: View {
             }
             // drawn in the row since List doesn't re-apply listRowBackground on property changes
             // when open, header and panel each draw the whole block pinned to their own edge,
-            // clipped by the cell, so the glass has no seam where they meet
+            // clipped by the cell, so the card has no seam where they meet
             .background(alignment: row.isPanel ? .bottom : .top) {
                 LayerRowBackground(label: layer.wrappedValue.colorLabel,
                                    backdrop: backdrops[row.layer.id], aspect: stack.size,
@@ -95,7 +95,7 @@ struct LayerList: View {
             // header and panel read as one block; only takes effect on the row's outermost view
             .listRowSeparator(row.isPanel || expanded == row.layer.id ? .hidden : .automatic,
                               edges: row.isPanel ? .top : .bottom)
-            // so the popover's glass shows where a row has no backdrop
+            // so the window shows where a row has no backdrop
             .listRowBackground(Color.clear)
             // full swipe off so a long drag only reveals the button
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -106,6 +106,7 @@ struct LayerList: View {
                 }
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .sensoryFeedback(.impact, trigger: springOpens)
         // cells match row heights so backgrounds fill them and header/panel halves line up
@@ -120,6 +121,8 @@ struct LayerList: View {
             .tint(.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .background(Chrome.fill)
+            .overlay(alignment: .top) { Divider() }
             // drops here go below the bottom root layer, the only way out of an open group at the end
             .overlay(alignment: .top) {
                 if let dropTarget, dropTarget.row == nil {

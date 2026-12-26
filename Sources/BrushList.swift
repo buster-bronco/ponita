@@ -30,7 +30,7 @@ struct BrushList: View {
                     .contentShape(Rectangle())
                     .onTapGesture { selection = brush.id }
                     // same neutral highlight as the layer docker
-                    .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : nil)
+                    .listRowBackground(isSelected ? Color(uiColor: .systemGray2) : Color.clear)
                     // full swipe opens the sheet straight away
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button("Edit Brush", systemImage: "slider.horizontal.3") { inspecting = brush.id }
@@ -38,6 +38,8 @@ struct BrushList: View {
                             .tint(.blue)
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .onAppear { proxy.scrollTo(selection, anchor: .center) }
             }
             .sheet(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {

@@ -79,7 +79,7 @@ struct LayerRowBackground: View {
             // scrim keeps text legible over the backdrop
             Color(uiColor: .systemBackground).opacity(0.35)
             if isSelected {
-                // neutral glass, colour comes from the label bar
+                // neutral card, colour comes from the label bar
                 selection
                     .padding(card)
             }
@@ -92,19 +92,11 @@ struct LayerRowBackground: View {
         }
     }
 
-    /// drawn glass: a real material re-blurs past the cell clip and leaves a line between
-    /// header and panel. one shape spans both so the rim only shows on the outer edge
+    /// one shape spans header and panel so the edge only shows on the outside
     private var selection: some View {
         shape
-            .fill(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.08)],
-                                 startPoint: .top, endPoint: .bottom))
-            .overlay {
-                // specular rim, brightest along the top edge as if lit from above
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.12)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1)
-            }
+            .fill(Chrome.ink.opacity(0.14))
+            .overlay { shape.strokeBorder(Chrome.ink.opacity(0.4)) }
     }
 }
 
