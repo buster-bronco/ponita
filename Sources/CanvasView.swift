@@ -230,11 +230,10 @@ struct CanvasView: View {
                             }
                             .labelStyle(.titleAndIcon)
                             .accessibilityLabel("Timeline, frame \(document.time)")
-                            .popover(isPresented: $showingTimeline, arrowEdge: .bottom) {
+                            .panel(isPresented: $showingTimeline, opens: .top) {
                                 FramesPanel()
                                     .environment(document)
                                     .frame(width: 500)
-                                    .presentationCompactAdaptation(.popover)
                             }
                         } middle: {
                             switch tool {
@@ -320,9 +319,7 @@ struct CanvasView: View {
                     }
             }
             Button("Settings", systemImage: "gearshape") { showingSettings.toggle() }
-                .popover(isPresented: $showingSettings) {
-                    SettingsPanel().presentationCompactAdaptation(.popover)
-                }
+                .panel(isPresented: $showingSettings) { SettingsPanel() }
         }
     }
 

@@ -182,3 +182,112 @@ struct BottomBar<Leading: View, Middle: View, Trailing: View>: View {
         }
     }
 }
+
+/// an open window: its button's bounds, the side it opens toward, and how to close it
+private struct PanelItem: Identifiable {
+    let id: UUID
+    let anchor: Anchor<CGRect>
+    let opens: VerticalEdge
+    let window: AnyView
+    let close: () -> Void
+}
+
+private struct PanelKey: PreferenceKey {
+    static var defaultValue: [PanelItem] { [] }
+
+    static func reduce(value: inout [PanelItem], nextValue: () -> [PanelItem]) {
+        value += nextValue()
+    }
+}
+
+private struct PanelModifier<Window: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let opens: VerticalEdge
+    let window: () -> Window
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        let presented = $isPresented
+        return content.anchorPreference(key: PanelKey.self, value: .bounds) { anchor in
+            guard presented.wrappedValue else { return [] }
+            return [PanelItem(id: id, anchor: anchor, opens: opens, window: AnyView(window()),
+                              close: { presented.wrappedValue = false })]
+        }
+    }
+}
+
+/// places the window beside its button, kept on screen
+private struct PanelPlacement: Layout {
+    let anchor: CGRect
+    let opens: VerticalEdge
+    private static let gap: CGFloat = 12
+    private static let margin: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let window = subviews.first else { return }
+        let button = anchor.offsetBy(dx: bounds.minX, dy: bounds.minY)
+        let room = opens == .top
+            ? button.minY - bounds.minY - Self.gap - Self.margin
+            : bounds.maxY - button.maxY - Self.gap - Self.margin
+        let ideal = window.sizeThatFits(.unspecified)
+        let size = window.sizeThatFits(ProposedViewSize(width: min(ideal.width, bounds.width - 2 * Self.margin),
+                                                        height: min(ideal.height, room)))
+        let x = min(max(button.midX - size.width / 2, bounds.minX + Self.margin),
+                    bounds.maxX - Self.margin - size.width)
+        let y = opens == .top ? button.minY - Self.gap - size.height : button.maxY + Self.gap
+        window.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+    }
+}
+
+extension View {
+    /// a solid window that opens from this view; a touch outside closes it
+    func panel<Window: View>(isPresented: Binding<Bool>, opens: VerticalEdge = .bottom,
+                             @ViewBuilder content: @escaping () -> Window) -> some View {
+        modifier(PanelModifier(isPresented: isPresented, opens: opens, window: content))
+    }
+
+    /// draws the window opened by a `panel` under it, over everything else
+    func panelHost() -> some View {
+        overlayPreferenceValue(PanelKey.self) { items in
+            GeometryReader { proxy in
+                ZStack {
+                    if let item = items.last {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .ignoresSafeArea()
+                            .gesture(DragGesture(minimumDistance: 0).onEnded { _ in item.close() })
+                            .accessibilityHidden(true)
+                        PanelPlacement(anchor: proxy[item.anchor], opens: item.opens) {
+                            PanelWindow { item.window }
+                                .accessibilityAction(.escape) { item.close() }
+                        }
+                        .id(item.id)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.15), value: items.last?.id)
+            }
+        }
+        .transformPreference(PanelKey.self) { $0 = [] }
+    }
+}
+
+/// solid rounded surface with a hairline edge
+private struct PanelWindow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .background(Chrome.fill)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Chrome.line)
+            }
+            .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+            .accessibilityAddTraits(.isModal)
+    }
+}

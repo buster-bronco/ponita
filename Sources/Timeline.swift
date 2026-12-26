@@ -5,7 +5,7 @@ import KraKit
 /// dragging along it scrubs; play loops the playback range
 struct FramesPanel: View {
     @Environment(Document.self) private var document
-    /// lives with the popover, so dismissing it stops playback
+    /// lives with the window, so closing it stops playback
     @State private var playing = false
     private enum Setting { case framerate, frameCount }
     /// the setting being typed; nil shows both as text
@@ -18,7 +18,7 @@ struct FramesPanel: View {
 
     static let cellWidth: CGFloat = 18
     static let rowHeight: CGFloat = 36
-    /// the empty state fills the header and row's height so the popover keeps its size
+    /// the empty state fills the header and row's height so the window keeps its size
     private static let headerHeight: CGFloat = 34
     private static let inset: CGFloat = 16
 
@@ -108,7 +108,9 @@ struct FramesPanel: View {
                     }
                     document.time = 0
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.chrome)
+                .padding(.horizontal, 8)
+                .background(Chrome.line.opacity(0.5), in: Capsule())
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.headerHeight + 8 + Self.rowHeight)
             }

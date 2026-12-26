@@ -211,7 +211,7 @@ struct FillBar: View {
             labelsButton
             Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
                 .labelStyle(.iconOnly)
-                .popover(isPresented: $showingMore) {
+                .panel(isPresented: $showingMore, opens: .top) {
                     Form {
                         Toggle("Expand Under Line Art Automatically", isOn: autoExpand)
                         SliderRow(title: "Expand", value: expand, range: 0...64,
@@ -224,7 +224,6 @@ struct FillBar: View {
                     }
                     .toggleStyle(.chromeSwitch)
                     .frame(width: 380, height: 320)
-                    .presentationCompactAdaptation(.popover)
                 }
         } else if options.mode != .selection {
             slider("Threshold", value: threshold, range: 1...100, text: "\(options.region.threshold)")
@@ -246,7 +245,7 @@ struct FillBar: View {
             if options.reference == .labeled { labelsButton }
             Button("More Fill Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
                 .labelStyle(.iconOnly)
-                .popover(isPresented: $showingMore) {
+                .panel(isPresented: $showingMore, opens: .top) {
                     Form {
                         SliderRow(title: "Spread", value: spread, range: 0...100,
                                   text: "\(options.region.spread)%")
@@ -275,7 +274,6 @@ struct FillBar: View {
                     }
                     .toggleStyle(.chromeSwitch)
                     .frame(width: 380, height: 420)
-                    .presentationCompactAdaptation(.popover)
                 }
         }
     }
@@ -309,12 +307,12 @@ struct FillBar: View {
             }
         }
         .accessibilityLabel("Labels Used")
-        .popover(isPresented: $showingLabels) {
+        .panel(isPresented: $showingLabels, opens: .top) {
             ColorLabelPicker(labels: labels, isSelected: options.labels.contains) { label in
                 if options.labels.remove(label) == nil { options.labels.insert(label) }
             }
+            .frame(height: 30)
             .padding()
-            .presentationCompactAdaptation(.popover)
         }
     }
 }

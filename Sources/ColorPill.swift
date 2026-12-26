@@ -16,10 +16,10 @@ struct ColorPill: View {
             }
             .accessibilityLabel("Foreground Color")
             .zIndex(1)
-            .popover(isPresented: $showingPicker, arrowEdge: .bottom) {
+            .panel(isPresented: $showingPicker, opens: .top) {
                 SystemColorPicker(color: $colors.foreground)
-                    .frame(width: 375, height: 560)
-                    .presentationCompactAdaptation(.popover)
+                    .frame(width: 375)
+                    .frame(minHeight: 320, idealHeight: 560, maxHeight: 560)
             }
             Button {
                 colors = PaintColors(foreground: colors.background, background: colors.foreground)

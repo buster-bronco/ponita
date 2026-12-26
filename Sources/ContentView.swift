@@ -30,6 +30,7 @@ struct ContentView: View {
         .environment(ops)
         .environment(cache)
         .toast($toast, systemImage: "trash", font: .body)
+        .panelHost()
         .overlay { FileOpsModal(title: ops.busy) }
         .task { reload() }
         .onChange(of: open) { if open == nil { reload() } }
@@ -84,9 +85,7 @@ struct ContentView: View {
                 Button("New Canvas", systemImage: "plus") { creating = true }
                     .keyboardShortcut("n")
                 Button("Settings", systemImage: "gearshape") { settings = true }
-                    .popover(isPresented: $settings) {
-                        SettingsPanel().presentationCompactAdaptation(.popover)
-                    }
+                    .panel(isPresented: $settings) { SettingsPanel() }
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.kra],
