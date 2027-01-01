@@ -35,7 +35,8 @@ struct FileOpsModal: View {
                 Color.black.opacity(0.25)
                 ProgressView(title)
                     .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .background(Chrome.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Chrome.line) }
             }
         }
         .ignoresSafeArea()

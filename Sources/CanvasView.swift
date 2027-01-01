@@ -18,6 +18,7 @@ struct CanvasView: View {
     @Environment(CanvasCache.self) private var cache
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var document: Document?
     @State private var message = "Loading…"
     @State private var saveFailure: SaveFailure?
@@ -190,10 +191,10 @@ struct CanvasView: View {
                 app.endBackgroundTask(task)
             }
         }
-        .overlay(alignment: sidebarSide == .left ? .leading : .trailing) {
+        .overlay(alignment: sidebarSide.edge(layoutDirection) == .leading ? .leading : .trailing) {
             if let document, document.readOnly == nil, tool == .brush,
                let index = brushes.firstIndex(where: { $0.id == brushID }) {
-                BrushSidebar(brush: $brushes[index], erasing: $erasing, side: sidebarSide)
+                BrushSidebar(brush: $brushes[index], erasing: $erasing, edge: sidebarSide.edge(layoutDirection))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 16)
             }
@@ -301,7 +302,7 @@ struct CanvasView: View {
                     set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
                     .panel(isPresented: $showingBrushes) {
                         BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
-                            .frame(minWidth: 320, idealWidth: 500, maxWidth: 500)
+                            .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
                             .frame(minHeight: 300, idealHeight: 560, maxHeight: 560)
                     }
                 Toggle("Marquee", systemImage: "lasso", isOn: Binding(
@@ -314,7 +315,7 @@ struct CanvasView: View {
                     .panel(isPresented: $showingLayers) {
                         LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
                             .environment(document)
-                            .frame(minWidth: 320, idealWidth: 500, maxWidth: 500)
+                            .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
                             .frame(minHeight: 300, idealHeight: 680, maxHeight: 680)
                     }
             }

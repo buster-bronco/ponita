@@ -25,6 +25,11 @@ enum Appearance: String, CaseIterable {
 enum SidebarSide: String, CaseIterable {
     case left, right
 
+    /// the layout edge that lands on this screen side
+    func edge(_ direction: LayoutDirection) -> HorizontalEdge {
+        (self == .left) == (direction == .leftToRight) ? .leading : .trailing
+    }
+
     var title: String {
         switch self {
         case .left: "Left"

@@ -129,7 +129,8 @@ struct LayerThumbnail: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption.weight(.semibold))
                         .padding(5)
-                        .background(.regularMaterial, in: Circle())
+                        .background(Chrome.fill, in: Circle())
+                        .overlay { Circle().strokeBorder(Chrome.line) }
                         .padding(4)
                 }
             }

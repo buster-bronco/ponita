@@ -10,8 +10,9 @@ extension View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background {
-                        Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                        Capsule().fill(Chrome.fill).shadow(color: .black.opacity(0.15), radius: 8, y: 2)
                     }
+                    .overlay { Capsule().strokeBorder(Chrome.line) }
                     .padding(.bottom, 6)
                     .transition(.opacity)
                     .onTapGesture { text.wrappedValue = nil }

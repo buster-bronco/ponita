@@ -20,6 +20,7 @@ struct ChromeButtonStyle: ButtonStyle {
             .padding(.horizontal, 8)
             .frame(minWidth: Chrome.target, minHeight: Chrome.target)
             .contentShape(Rectangle())
+            .hoverEffect(.highlight)
             .foregroundStyle(.primary)
             .opacity(isEnabled ? (configuration.isPressed ? 0.4 : 1) : 0.3)
     }
@@ -43,6 +44,7 @@ struct ChromeToggleStyle: ToggleStyle {
                 .background(configuration.isOn ? Chrome.ink : .clear, in: Capsule())
                 .frame(minWidth: Chrome.target, minHeight: Chrome.target)
                 .contentShape(Rectangle())
+                .hoverEffect(.highlight)
         }
         .buttonStyle(PressDim())
         .opacity(isEnabled ? 1 : 0.3)
@@ -111,6 +113,7 @@ struct ChromeSegmented<Value: Hashable, Segment: View>: View {
                         .foregroundStyle(isOn ? Color(uiColor: .systemBackground) : .primary)
                         .background(isOn ? Chrome.ink : .clear, in: Capsule())
                         .contentShape(Capsule())
+                        .hoverEffect(.highlight)
                 }
                 .buttonStyle(.plain)
             }
@@ -127,18 +130,30 @@ struct ChromeSegmented<Value: Hashable, Segment: View>: View {
     }
 }
 
-/// full-width solid bar: leading group, then trailing group pinned to the end, hairline under it
+/// full-width solid bar: leading group, then trailing group pinned to the end, hairline under it;
+/// the trailing group takes a second row when narrow
 struct TopBar<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 0) { leading }
-            Spacer(minLength: 8)
-            HStack(spacing: 0) { trailing }
-                .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                // titles truncate before the row wraps
+                HStack(spacing: 0) { leading }
+                    .frame(minWidth: 0, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 8)
+                HStack(spacing: 0) { trailing }
+                    .fixedSize()
+            }
+            VStack(spacing: 0) {
+                HStack(spacing: 0) { leading }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 0) { trailing }
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .buttonStyle(.chrome)
         .toggleStyle(.chrome)
@@ -153,21 +168,38 @@ struct TopBar<Leading: View, Trailing: View>: View {
     }
 }
 
-/// full-width solid bar: leading group, centred middle, trailing group, hairline over it
+/// full-width solid bar: leading group, centred middle, trailing group, hairline over it;
+/// the middle takes its own row in compact width
 struct BottomBar<Leading: View, Middle: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let middle: Middle
     @ViewBuilder let trailing: Trailing
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 0) { leading }
-                .fixedSize()
-            middle
-                .frame(maxWidth: .infinity)
-            HStack(spacing: 0) { trailing }
-                .fixedSize()
+        Group {
+            if sizeClass == .compact {
+                VStack(spacing: 4) {
+                    middle
+                    HStack(spacing: 8) {
+                        HStack(spacing: 0) { leading }
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                        HStack(spacing: 0) { trailing }
+                            .fixedSize()
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    HStack(spacing: 0) { leading }
+                        .fixedSize()
+                    middle
+                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 0) { trailing }
+                        .fixedSize()
+                }
+            }
         }
         .buttonStyle(.chrome)
         .toggleStyle(.chrome)
@@ -220,6 +252,8 @@ private struct PanelModifier<Window: View>: ViewModifier {
 private struct PanelPlacement: Layout {
     let anchor: CGRect
     let opens: VerticalEdge
+    /// right-to-left: the anchor comes in screen space, placement runs mirrored
+    let mirrored: Bool
     private static let gap: CGFloat = 12
     private static let margin: CGFloat = 8
 
@@ -229,7 +263,8 @@ private struct PanelPlacement: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let window = subviews.first else { return }
-        let button = anchor.offsetBy(dx: bounds.minX, dy: bounds.minY)
+        var button = anchor.offsetBy(dx: bounds.minX, dy: bounds.minY)
+        if mirrored { button.origin.x = bounds.minX + bounds.maxX - button.maxX }
         let room = opens == .top
             ? button.minY - bounds.minY - Self.gap - Self.margin
             : bounds.maxY - button.maxY - Self.gap - Self.margin
@@ -252,7 +287,15 @@ extension View {
 
     /// draws the window opened by a `panel` under it, over everything else
     func panelHost() -> some View {
-        overlayPreferenceValue(PanelKey.self) { items in
+        modifier(PanelHost())
+    }
+}
+
+private struct PanelHost: ViewModifier {
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content.overlayPreferenceValue(PanelKey.self) { items in
             GeometryReader { proxy in
                 ZStack {
                     if let item = items.last {
@@ -261,7 +304,8 @@ extension View {
                             .ignoresSafeArea()
                             .gesture(DragGesture(minimumDistance: 0).onEnded { _ in item.close() })
                             .accessibilityHidden(true)
-                        PanelPlacement(anchor: proxy[item.anchor], opens: item.opens) {
+                        PanelPlacement(anchor: proxy[item.anchor], opens: item.opens,
+                                       mirrored: layoutDirection == .rightToLeft) {
                             PanelWindow { item.window }
                                 .accessibilityAction(.escape) { item.close() }
                         }

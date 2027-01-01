@@ -13,27 +13,33 @@ struct MarqueeOptions: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row.labelStyle(.titleAndIcon)
-            row.labelStyle(.iconOnly)
+            HStack(spacing: 16) { picker; buttons }.labelStyle(.titleAndIcon)
+            HStack(spacing: 16) { picker; buttons }.labelStyle(.iconOnly)
+            VStack(spacing: 0) {
+                picker
+                HStack(spacing: 16) { buttons }
+            }
+            .labelStyle(.iconOnly)
         }
         .buttonStyle(.chrome)
     }
 
-    private var row: some View {
-        HStack(spacing: 16) {
-            ChromeSegmented(title: "Lasso Mode", selection: $mode, options: [.add, .subtract]) { mode in
-                Text(mode == .add ? "Add" : "Subtract")
-            }
-            .fixedSize()
-            Button("Deselect", systemImage: "xmark.circle", action: deselect)
-                .disabled(!hasSelection)
-            Group {
-                Button("Cut to New Layer", systemImage: "scissors", action: cut)
-                Button("Transform", systemImage: "arrow.up.left.and.arrow.down.right", action: transform)
-            }
-            .disabled(!hasSelection || !canLift)
+    private var picker: some View {
+        ChromeSegmented(title: "Lasso Mode", selection: $mode, options: [.add, .subtract]) { mode in
+            Text(mode == .add ? "Add" : "Subtract")
         }
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button("Deselect", systemImage: "xmark.circle", action: deselect)
+            .disabled(!hasSelection)
+        Group {
+            Button("Cut to New Layer", systemImage: "scissors", action: cut)
+            Button("Transform", systemImage: "arrow.up.left.and.arrow.down.right", action: transform)
+        }
+        .disabled(!hasSelection || !canLift)
     }
 }
 
@@ -41,8 +47,8 @@ struct MarqueeOptions: View {
 struct BrushSidebar: View {
     @Binding var brush: Brush
     @Binding var erasing: Bool
-    /// the screen edge it sits on
-    let side: SidebarSide
+    /// the layout edge it sits on
+    let edge: HorizontalEdge
     @State private var editing: Field?
 
     private enum Field { case size, opacity }
@@ -75,7 +81,7 @@ struct BrushSidebar: View {
         }
         .frame(width: Chrome.target)
         .frame(minHeight: 80, maxHeight: 180)
-        .overlay(alignment: side == .left ? .leading : .trailing) {
+        .overlay(alignment: edge == .leading ? .leading : .trailing) {
             if editing == field {
                 Text(text)
                     .monospacedDigit()
@@ -85,7 +91,7 @@ struct BrushSidebar: View {
                     .background(Chrome.fill, in: Capsule())
                     .overlay { Capsule().strokeBorder(Chrome.line) }
                     // beside the column, clear of the finger
-                    .offset(x: side == .left ? Chrome.target + 16 : -(Chrome.target + 16))
+                    .offset(x: edge == .leading ? Chrome.target + 16 : -(Chrome.target + 16))
                     .accessibilityHidden(true)
             }
         }
@@ -102,26 +108,37 @@ struct TransformOptions: View {
     let apply: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            Group {
-                Toggle("Lock Width", systemImage: "arrow.left.and.right", isOn: $lockWidth)
-                Toggle("Lock Height", systemImage: "arrow.up.and.down", isOn: $lockHeight)
-                Toggle("Flip Horizontal",
-                       systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                       isOn: $flipX)
-                Toggle("Flip Vertical",
-                       systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down",
-                       isOn: $flipY)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) { toggles; actions }
+            VStack(spacing: 0) {
+                HStack(spacing: 16) { toggles }
+                HStack(spacing: 16) { actions }
             }
-            .toggleStyle(.chrome)
-            .labelStyle(.iconOnly)
-            Button("Cancel", role: .cancel, action: cancel)
-            Button("Apply", systemImage: "checkmark", action: apply)
-                .labelStyle(.titleAndIcon)
-                .fontWeight(.semibold)
         }
         .buttonStyle(.chrome)
-        .fixedSize()
+    }
+
+    private var toggles: some View {
+        Group {
+            Toggle("Lock Width", systemImage: "arrow.left.and.right", isOn: $lockWidth)
+            Toggle("Lock Height", systemImage: "arrow.up.and.down", isOn: $lockHeight)
+            Toggle("Flip Horizontal",
+                   systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                   isOn: $flipX)
+            Toggle("Flip Vertical",
+                   systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down",
+                   isOn: $flipY)
+        }
+        .toggleStyle(.chrome)
+        .labelStyle(.iconOnly)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button("Cancel", role: .cancel, action: cancel)
+        Button("Apply", systemImage: "checkmark", action: apply)
+            .labelStyle(.titleAndIcon)
+            .fontWeight(.semibold)
     }
 }
 
@@ -223,7 +240,7 @@ struct FillBar: View {
                         Toggle("Anti-aliasing", isOn: $options.lasso.antialias)
                     }
                     .toggleStyle(.chromeSwitch)
-                    .frame(width: 380, height: 320)
+                    .frame(minWidth: 280, idealWidth: 380, maxWidth: 380, minHeight: 200, idealHeight: 320, maxHeight: 320)
                 }
         } else if options.mode != .selection {
             slider("Threshold", value: threshold, range: 1...100, text: "\(options.region.threshold)")
@@ -273,7 +290,7 @@ struct FillBar: View {
                         }
                     }
                     .toggleStyle(.chromeSwitch)
-                    .frame(width: 380, height: 420)
+                    .frame(minWidth: 280, idealWidth: 380, maxWidth: 380, minHeight: 200, idealHeight: 420, maxHeight: 420)
                 }
         }
     }
@@ -282,14 +299,15 @@ struct FillBar: View {
                         text: String) -> some View {
         HStack {
             Text(title)
+                .fixedSize()
             TrackSlider(value: value, range: range, label: title, valueText: text)
-                .frame(width: 140)
+                .frame(minWidth: 60, idealWidth: 60, maxWidth: 140)
             Text(text)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 28, alignment: .trailing)
         }
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// button that opens the label picker
