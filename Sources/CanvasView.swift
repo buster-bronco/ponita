@@ -66,7 +66,7 @@ struct CanvasView: View {
     @State private var lasso: [CGPoint] = []
 
     /// a stroke, lasso or gradient drag is underway
-    private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty || gradientLine != nil }
+    private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty || gradientDrag != nil }
 
     /// a stroke, transform or file op is underway
     private var busy: Bool { drawing || transforming != nil || ops.busy != nil }
@@ -94,7 +94,15 @@ struct CanvasView: View {
         }
     }
     /// the drag being drawn, in image pixels; nil while not dragging
-    @State private var gradientLine: (start: CGPoint, end: CGPoint)?
+    @State private var gradientDrag: GradientDrag?
+
+    /// a gradient line underway, and the surface showing its preview
+    private struct GradientDrag {
+        let start: CGPoint
+        var end: CGPoint
+        let surface: PaintSurface?
+        let mask: CIImage?
+    }
 
     // transforming
     @State private var transforming: TransformSession?
@@ -413,8 +421,8 @@ struct CanvasView: View {
                 SelectionOutline(area: document.selectionArea, lasso: lasso,
                                  imageSize: stack.size, zoom: transform.zoom)
             }
-            if let gradientLine {
-                GradientGuide(start: gradientLine.start, end: gradientLine.end,
+            if let gradientDrag {
+                GradientGuide(start: gradientDrag.start, end: gradientDrag.end,
                               imageSize: stack.size, zoom: transform.zoom)
             }
         }
@@ -459,12 +467,24 @@ struct CanvasView: View {
                                       color: colors.wrappedValue.foreground.cgColor, opacity: brush.opacity)
                     }
                 case .gradient:
-                    gradientLine = (sample.point, sample.point)
+                    let surface = document.selection.flatMap { id in
+                        document.stack.layers.paintableIDs.contains(id) ? document.stack.surfaces[id] : nil
+                    }
+                    gradientDrag = GradientDrag(start: sample.point, end: sample.point, surface: surface,
+                                                mask: surface == nil ? nil : document.selectionMask())
                 }
             },
             onExtend: { samples in
                 strokeTarget?.extend(to: samples)
-                if let point = samples.last?.point { gradientLine?.end = point }
+                if var drag = gradientDrag, let point = samples.last?.point {
+                    drag.end = point
+                    gradientDrag = drag
+                    if let surface = drag.surface {
+                        surface.preview = document.gradientPreview(
+                            .foregroundToBackground, from: drag.start, to: point, options: gradientOptions.wrappedValue,
+                            colors: colors.wrappedValue, opacity: brush.opacity, on: surface, mask: drag.mask)
+                    }
+                }
                 if let session = transforming, let drag = session.drag, let point = samples.last?.point {
                     // from the box at touch-down, so a side held at its limit stays under the finger
                     var box = drag.start
@@ -484,12 +504,11 @@ struct CanvasView: View {
                 // a cancelled stroke stays painted too, so it's recorded the same way
                 endStroke(document)
                 transforming?.drag = nil
-                if let gradientLine {
-                    document.paintGradient(.foregroundToBackground, from: gradientLine.start, to: gradientLine.end,
-                                           options: gradientOptions.wrappedValue, colors: colors.wrappedValue,
-                                           opacity: brush.opacity)
-                    self.gradientLine = nil
+                if let preview = gradientDrag?.surface?.preview {
+                    gradientDrag?.surface?.preview = nil
+                    document.paintGradient(preview)
                 }
+                gradientDrag = nil
                 if !lasso.isEmpty {
                     if tool == .fill {
                         fillMiss = document.lassoFill(lasso, options: fillOptions.wrappedValue,
@@ -519,7 +538,8 @@ struct CanvasView: View {
             applyTransform(document)
             endStroke(document)
             lasso = []
-            gradientLine = nil
+            gradientDrag?.surface?.preview = nil
+            gradientDrag = nil
             showingLayers = false
             showingTimeline = false
             showingBrushes = false

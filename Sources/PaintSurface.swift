@@ -38,6 +38,26 @@ final class PaintSurface {
         var box: TransformBox
     }
 
+    /// paint shown blended over the surface before it lands, like a gradient mid-drag
+    var preview: Preview? {
+        didSet {
+            let area = (oldValue?.rect ?? .null).union(preview?.rect ?? .null)
+            if !area.isNull { markChanged(area) }
+        }
+    }
+
+    struct Preview {
+        /// canvas-sized, in Core Image's bottom-left space
+        let source: CIImage
+        let mode: BlendMode
+        let opacity: Float
+        let alphaLocked: Bool
+        /// the selection as a grey mask in Core Image's space; nil paints everywhere
+        let mask: CIImage?
+        /// the pixels it can cover, top-left image coordinates
+        let rect: CGRect
+    }
+
     let format: SurfaceFormat
     /// counts pixel changes
     private(set) var revision = 0
@@ -486,9 +506,13 @@ final class PaintSurface {
 
     /// `rect` holds every pixel that changed
     private func refresh(_ rect: CGRect) {
+        markChanged(rect)
+        if let image = context.makeImage() { snapshot = image }
+    }
+
+    private func markChanged(_ rect: CGRect) {
         revision += 1
         damage.append((revision, rect.integral))
         if damage.count > 32 { damage.removeFirst() }
-        if let image = context.makeImage() { snapshot = image }
     }
 }

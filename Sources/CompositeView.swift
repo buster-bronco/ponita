@@ -151,8 +151,18 @@ private struct CompositeView: UIViewRepresentable {
 }
 
 extension PaintSurface {
-    /// the layer's pixels, with any floating pixels drawn over them, for the compositor
+    /// the layer's pixels, with any floating pixels and preview drawn over them, for the compositor
     var encoded: CIImage {
+        guard let preview else { return pixels }
+        let base = pixels
+        let blended = Compositor.blend(preview.source, onto: base, mode: preview.mode, opacity: preview.opacity,
+                                       lockAlpha: preview.alphaLocked)
+        guard let mask = preview.mask else { return blended }
+        return blended.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: base, kCIInputMaskImageKey: mask])
+    }
+
+    private var pixels: CIImage {
         // texture rows start at the top; Core Image's origin is the bottom left
         let image = texture.flatMap { CIImage(mtlTexture: $0, options: [.colorSpace: NSNull()])?.oriented(.downMirrored) }
             ?? CIImage(encoded: snapshot)

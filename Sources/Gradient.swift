@@ -66,13 +66,13 @@ extension PaintColors.RGB {
 extension Document {
     /// paints `gradient` along `start` to `end` on the selected layer the way Krita's gradient tool does,
     /// as one undo step
-    func paintGradient(_ gradient: KritaGradient, from start: CGPoint, to end: CGPoint, options: GradientOptions,
-                       colors: PaintColors, opacity: CGFloat) {
-        guard start != end, let target = strokeTarget() else { return }
-        let surface = target.surface
+    /// the gradient from `start` to `end` as `surface` would blend it, masked by `mask`; nil when the line has no length
+    func gradientPreview(_ gradient: KritaGradient, from start: CGPoint, to end: CGPoint, options: GradientOptions,
+                         colors: PaintColors, opacity: CGFloat, on surface: PaintSurface,
+                         mask: CIImage?) -> PaintSurface.Preview? {
+        guard start != end, let srgb = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
         let baked = gradient.baked(foreground: colors.foreground.gradientColor,
                                    background: colors.background.gradientColor)
-        guard let srgb = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return }
         let stops = baked.stops.compactMap { stop -> ColorStop? in
             let c = stop.color
             guard let color = CGColor(colorSpace: srgb, components: [c.red, c.green, c.blue, c.alpha]),
@@ -87,11 +87,36 @@ extension Document {
         if options.dither, !surface.format.isFloat {
             image.dither = 1 / Float((1 << surface.format.bitsPerComponent) - 1)
         }
-        guard let source = image.image(size: stack.size) else { return }
-        let tile = surface.paint(source, mode: BlendMode(krita: options.blendMode) ?? .normal, opacity: opacity,
-                                 alphaLocked: stack.alphaLocked(selection), clip: selectionArea,
-                                 compositor: stack.compositor)
-        recordPaint("Gradient", surface: surface, tile: tile, keyEdit: target.keyEdit)
+        guard let source = image.image(size: stack.size) else { return nil }
+        let rect = (selectionArea?.boundingBoxOfPath.integral ?? .infinite)
+            .intersection(CGRect(origin: .zero, size: stack.size))
+        return PaintSurface.Preview(source: source, mode: BlendMode(krita: options.blendMode) ?? .normal,
+                                    opacity: Float(opacity), alphaLocked: stack.alphaLocked(selection),
+                                    mask: mask, rect: rect)
+    }
+
+    /// paints `preview` onto the selected layer as one undo step, making the frame's keyframe first if it needs one
+    func paintGradient(_ preview: PaintSurface.Preview) {
+        guard let target = strokeTarget() else { return }
+        let tile = target.surface.paint(preview.source, mode: preview.mode, opacity: CGFloat(preview.opacity),
+                                        alphaLocked: preview.alphaLocked, clip: selectionArea,
+                                        compositor: stack.compositor)
+        recordPaint("Gradient", surface: target.surface, tile: tile, keyEdit: target.keyEdit)
+    }
+
+    /// the selection as a grey mask in Core Image's space; nil without a selection
+    func selectionMask() -> CIImage? {
+        guard let area = selectionArea,
+              let context = CGContext(data: nil, width: Int(stack.size.width), height: Int(stack.size.height),
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        // the path is top-left; the bitmap's rows start at the bottom
+        context.translateBy(x: 0, y: stack.size.height)
+        context.scaleBy(x: 1, y: -1)
+        context.addPath(area)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fillPath()
+        return context.makeImage().map { CIImage(cgImage: $0, options: [.colorSpace: NSNull()]) }
     }
 }
 
