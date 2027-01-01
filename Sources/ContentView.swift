@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var failure: (title: String, message: String)?
     @State private var ops = FileOps()
     @State private var cache = CanvasCache()
+    @State private var thumbnails = LibraryThumbnails()
+    @AppStorage("libraryLayout") private var layout = LibraryLayout.grid
 
     var body: some View {
         Group {
@@ -38,7 +40,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { if scenePhase == .active { reload() } }
     }
 
-    private var library: some View {
+    private var fileList: some View {
         List(files, id: \.self) { url in
             Button { open = CanvasFile(url) } label: {
                 HStack {
@@ -50,17 +52,32 @@ struct ContentView: View {
                 }
             }
             .tint(.primary)
-            .contextMenu {
-                Button("Rename…", systemImage: "pencil") { renaming = url }
-                Button("Duplicate", systemImage: "plus.square.on.square") {
-                    Task {
-                        await change("Duplicating…", failing: "Couldn’t duplicate") {
-                            try Library.documents.copy(url)
-                        }
-                    }
+            .contextMenu { fileMenu(url) }
+        }
+    }
+
+    /// the file actions for a list row or grid card
+    @ViewBuilder
+    private func fileMenu(_ url: URL) -> some View {
+        Button("Rename…", systemImage: "pencil") { renaming = url }
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            Task {
+                await change("Duplicating…", failing: "Couldn’t duplicate") {
+                    try Library.documents.copy(url)
                 }
-                ShareLink(item: url) { Label("Share…", systemImage: "square.and.arrow.up") }
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = url }
+            }
+        }
+        ShareLink(item: url) { Label("Share…", systemImage: "square.and.arrow.up") }
+        Button("Delete", systemImage: "trash", role: .destructive) { deleting = url }
+    }
+
+    private var library: some View {
+        Group {
+            switch layout {
+            case .grid:
+                LibraryGrid(files: files, thumbnails: thumbnails, open: { open = CanvasFile($0) }, menu: fileMenu)
+            case .list:
+                fileList
             }
         }
         .overlay {
@@ -81,6 +98,10 @@ struct ContentView: View {
                     .padding(.horizontal, 8)
                     .accessibilityAddTraits(.isHeader)
             } trailing: {
+                Button(layout == .grid ? "List" : "Grid",
+                       systemImage: layout == .grid ? "list.bullet" : "square.grid.2x2") {
+                    layout = layout == .grid ? .list : .grid
+                }
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
                 Button("New Canvas", systemImage: "plus") { creating = true }
                     .keyboardShortcut("n")

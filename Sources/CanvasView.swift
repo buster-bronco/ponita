@@ -377,7 +377,8 @@ struct CanvasView: View {
         // an image pixel covers two device pixels or more
         let hardPixels = displayScale >= 2 * pixelsPerPoint
         return ZStack {
-            Checkerboard()
+            // transparency backdrop, like Krita's
+            Checkerboard(square: 12)
             if let preview = document.preview {
                 Image(decorative: preview, scale: 1)
                     .interpolation(hardPixels ? .none : .medium)
@@ -633,25 +634,6 @@ struct CanvasView: View {
             if let document { cache.store(document, for: url) }
         } catch {
             message = "Couldn't open: \(error)"
-        }
-    }
-}
-
-/// Transparency backdrop, like Krita's, so erased areas are visible.
-private struct Checkerboard: View {
-    var cell: CGFloat = 12
-
-    var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-            var dark = Path()
-            for row in 0..<Int((size.height / cell).rounded(.up)) {
-                for col in 0..<Int((size.width / cell).rounded(.up)) where (row + col).isMultiple(of: 2) {
-                    dark.addRect(CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell,
-                                        width: cell, height: cell))
-                }
-            }
-            context.fill(dark, with: .color(Color(white: 0.85)))
         }
     }
 }

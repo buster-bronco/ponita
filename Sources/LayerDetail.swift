@@ -142,8 +142,8 @@ struct LayerThumbnail: View {
     }
 }
 
-/// transparency pattern behind thumbnails
-private struct Checkerboard: View {
+/// transparency pattern behind thumbnails and the canvas
+struct Checkerboard: View {
     var square: CGFloat = 6
 
     var body: some View {
