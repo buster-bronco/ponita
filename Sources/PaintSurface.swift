@@ -1,5 +1,7 @@
+import BlendKit
 import BrushKit
 import CoreGraphics
+import CoreImage
 import FillKit
 import KraKit
 import Metal
@@ -155,10 +157,7 @@ final class PaintSurface {
     func begin(at sample: StrokeSample, brush: Brush, canvasRotation: CGFloat, color: CGColor, erasing: Bool,
                alphaLocked: Bool = false, clip: CGPath? = nil) {
         // Erasing only changes alpha, so with alpha locked it does nothing (as in Krita).
-        guard !(erasing && alphaLocked),
-              let color = stored(color).converted(to: format.space, intent: .defaultIntent, options: nil),
-              let components = color.components, components.count == 4
-        else { return }
+        guard !(erasing && alphaLocked), let components = encoded(color) else { return }
 
         let width = Int(size.width), height = Int(size.height)
         if Self.buffer.width == width, Self.buffer.height == height {
@@ -167,8 +166,8 @@ final class PaintSurface {
             Self.buffer = StrokeBuffer(width: width, height: height)
         }
         var stroke = Stroke(brush: brush, canvasRotation: canvasRotation,
-                            color: SIMD3(Float(components[0]), Float(components[1]), Float(components[2])),
-                            opacity: Float(brush.opacity * components[3]),
+                            color: SIMD3(components.x, components.y, components.z),
+                            opacity: Float(brush.opacity) * components.w,
                             erasing: erasing, alphaLocked: alphaLocked, clip: clip, before: snapshot,
                             start: sample, last: sample, dabs: DabWalk(start: sample.point),
                             textureOffset: brush.texture?.grain.strokeOffset() ?? (0, 0))
@@ -237,6 +236,33 @@ final class PaintSurface {
         context.setAlpha(opacity)
         context.setFillColor(stored(color))
         context.fill(rect)
+        refresh(rect)
+        return tile(from: before, in: rect)
+    }
+
+    /// blends `source`, a canvas-sized image in Core Image's bottom-left space, onto the pixels in `mode`
+    /// returns the pixels it covered as they were before, or nil if it changed nothing
+    func paint(_ source: CIImage, mode: BlendMode, opacity: CGFloat, alphaLocked: Bool, clip: CGPath?,
+               compositor: Compositor) -> PixelTile? {
+        let rect = (clip?.boundingBoxOfPath.integral ?? .infinite).intersection(CGRect(origin: .zero, size: size))
+        guard !rect.isEmpty else { return nil }
+        let before = snapshot
+        let blended = Compositor.blend(source, onto: CIImage(encoded: before), mode: mode,
+                                       opacity: Float(opacity), lockAlpha: alphaLocked)
+        let flipped = CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
+        guard let image = compositor.render(blended.cropped(to: flipped)) else { return nil }
+
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let clip {
+            context.addPath(clip)
+            context.clip()
+        }
+        // flipped about the rect's middle, so the image's first row lands on the rect's top
+        context.translateBy(x: 0, y: rect.minY + rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.setBlendMode(.copy)
+        context.draw(image, in: rect)
         refresh(rect)
         return tile(from: before, in: rect)
     }
@@ -441,6 +467,14 @@ final class PaintSurface {
     private func stored(_ color: CGColor) -> CGColor {
         guard format.isGray, let gray = CGColorSpace(name: CGColorSpace.extendedLinearGray) else { return color }
         return color.converted(to: gray, intent: .defaultIntent, options: nil) ?? color
+    }
+
+    /// `color` as the channels the surface stores, straight alpha
+    func encoded(_ color: CGColor) -> SIMD4<Float>? {
+        guard let components = stored(color).converted(to: format.space, intent: .defaultIntent, options: nil)?
+                  .components, components.count == 4
+        else { return nil }
+        return SIMD4(components.map(Float.init))
     }
 
     /// the area changed since `revision`, in image pixels; nil when that's further back than the surface keeps

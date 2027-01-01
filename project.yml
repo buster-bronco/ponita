@@ -15,6 +15,8 @@ packages:
     path: Packages/LibraryKit
   BlendKit:
     path: Packages/BlendKit
+  GradientKit:
+    path: Packages/GradientKit
 
 targets:
   Ponita:
@@ -32,6 +34,7 @@ targets:
       - package: LibraryKit
       - package: BlendKit
         product: BlendKit
+      - package: GradientKit
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"   # 2 = iPad

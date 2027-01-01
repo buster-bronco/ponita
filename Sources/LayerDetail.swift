@@ -58,7 +58,7 @@ struct LayerDetail: View {
 }
 
 /// blend modes, one submenu per section of Krita's menu
-private struct BlendModePicker: View {
+struct BlendModePicker: View {
     @Binding var op: String
 
     var body: some View {

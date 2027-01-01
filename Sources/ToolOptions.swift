@@ -334,3 +334,55 @@ struct FillBar: View {
         }
     }
 }
+
+/// the gradient tool's row in the tool options bar
+struct GradientBar: View {
+    @Binding var options: GradientOptions
+    @State private var showingMore = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            menu("Shape", selection: $options.shape, icon: options.shape.icon, value: options.shape.title) {
+                Label($0.title, systemImage: $0.icon)
+            }
+            menu("Repeat", selection: $options.repeats, icon: options.repeats.icon, value: options.repeats.title) {
+                Label($0.title, systemImage: $0.icon)
+            }
+            Toggle("Reverse", systemImage: "arrow.left.arrow.right.square", isOn: $options.reverse)
+                .toggleStyle(.chrome)
+                .labelStyle(.iconOnly)
+            Button("More Gradient Options", systemImage: "slider.horizontal.3") { showingMore.toggle() }
+                .labelStyle(.iconOnly)
+                .panel(isPresented: $showingMore, opens: .top) {
+                    Form {
+                        BlendModePicker(op: $options.blendMode)
+                        Toggle("Dither", isOn: $options.dither)
+                    }
+                    .toggleStyle(.chromeSwitch)
+                    .frame(minWidth: 280, idealWidth: 380, maxWidth: 380, minHeight: 160, idealHeight: 200, maxHeight: 200)
+                }
+        }
+        .fixedSize()
+        .buttonStyle(.chrome)
+    }
+
+    private func menu<Value: CaseIterable & Hashable, Row: View>(
+        _ title: String, selection: Binding<Value>, icon: String, value: String,
+        row: @escaping (Value) -> Row) -> some View where Value.AllCases: RandomAccessCollection {
+        Menu {
+            Picker(title, selection: selection) {
+                ForEach(Array(Value.allCases), id: \.self) { row($0).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: icon)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .fixedSize()
+    }
+}
