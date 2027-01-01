@@ -44,6 +44,14 @@ public struct Compositor: Sendable {
         return composite(layers, onto: clear, opacity: 1)
     }
 
+    /// `source` painted onto `below` in `mode`, as a paint tool lays pixels on a layer
+    /// `lockAlpha` keeps `below`'s alpha, like Krita's alpha lock
+    public static func blend(_ source: CIImage, onto below: CIImage, mode: BlendMode, opacity: Float,
+                             lockAlpha: Bool) -> CIImage {
+        Kernel.composite.apply(extent: below.extent,
+                               arguments: [source, below, opacity, Float(mode.rawValue), lockAlpha ? 1 : 0]) ?? below
+    }
+
     /// `image` as a bitmap at the document's depth, tagged with its colour space
     public func render(_ image: CIImage) -> CGImage? {
         let format: CIFormat = switch (self.format.bitsPerComponent, self.format.isFloat) {
