@@ -1,3 +1,4 @@
+import BlendKit
 import SwiftUI
 import KraKit
 
@@ -56,31 +57,52 @@ struct LayerDetail: View {
     }
 }
 
-/// blend modes
+/// blend modes, one submenu per section of Krita's menu
 private struct BlendModePicker: View {
-    /// .kra composite op ids, in menu order
-    static let ops = ["normal", "multiply", "screen"]
-
     @Binding var op: String
 
     var body: some View {
-        HStack {
-            // SliderRow title width so controls line up
-            Text("Blend")
-                .frame(width: 64, alignment: .leading)
-            Picker("Blend Mode", selection: $op) {
-                // a mode from the file that isn't offered still shows
-                ForEach(Self.ops.contains(op) ? Self.ops : Self.ops + [op], id: \.self) { op in
-                    Text(Self.name(op)).tag(op)
+        let mode = BlendMode(krita: op)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                // SliderRow title width so controls line up
+                Text("Blend")
+                    .frame(width: 64, alignment: .leading)
+                Menu {
+                    ForEach(BlendMode.Category.allCases, id: \.self) { category in
+                        Menu(category.rawValue) {
+                            Picker(category.rawValue, selection: $op) {
+                                ForEach(BlendMode.allCases.filter { $0.category == category }, id: \.self) {
+                                    Text($0.name).tag($0.kritaID)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(mode?.name ?? Self.name(op))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .imageScale(.small)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .accessibilityLabel("Blend Mode")
+                .accessibilityValue(mode?.name ?? Self.name(op))
+                .fixedSize()
+                Spacer()
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            Spacer()
+            // the file keeps the mode; ponita can't draw it yet
+            if mode == nil {
+                Text("Drawn as Normal")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 72)
+            }
         }
     }
 
-    /// display name for an op id: "soft_light" to "Soft Light"
+    /// label for a mode BlendKit doesn't draw: "soft_light" to "Soft Light"
     static func name(_ op: String) -> String {
         op.replacingOccurrences(of: "_", with: " ").capitalized
     }
