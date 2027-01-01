@@ -7,7 +7,8 @@ import SwiftUI
 /// A document's layers with the pixels needed to draw them and paint on them.
 @MainActor
 struct LayerStack {
-    let size: CGSize
+    /// changed only through `Document.resize`
+    var size: CGSize
     /// how new layers and keyframes store pixels, following the image's colorspace
     let format: SurfaceFormat
     let compositor: Compositor

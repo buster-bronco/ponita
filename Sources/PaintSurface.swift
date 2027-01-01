@@ -21,6 +21,27 @@ struct PixelTile {
     /// whole pixels, top-left origin
     let rect: CGRect
     var bytes: [UInt8]
+
+    var isClear: Bool {
+        bytes.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress else { return true }
+            return bytes[0] == 0 && memcmp(start, start + 1, bytes.count - 1) == 0
+        }
+    }
+}
+
+extension CGRect {
+    /// the parts of this rect outside `inner`, as up to four rects that don't overlap
+    func strips(around inner: CGRect) -> [CGRect] {
+        let inner = intersection(inner)
+        guard !inner.isEmpty else { return [self] }
+        return [
+            CGRect(x: minX, y: minY, width: width, height: inner.minY - minY),
+            CGRect(x: minX, y: inner.maxY, width: width, height: maxY - inner.maxY),
+            CGRect(x: minX, y: inner.minY, width: inner.minX - minX, height: inner.height),
+            CGRect(x: inner.maxX, y: inner.minY, width: maxX - inner.maxX, height: inner.height),
+        ].filter { !$0.isEmpty }
+    }
 }
 
 /// A single editable bitmap the brush paints into.
@@ -29,7 +50,7 @@ struct PixelTile {
 final class PaintSurface {
     /// What the view displays; refreshed after each batch of dabs.
     private(set) var snapshot: CGImage
-    let size: CGSize
+    private(set) var size: CGSize
     /// lifted pixels shown over the surface while they're being transformed
     var floating: Floating?
 
@@ -63,9 +84,9 @@ final class PaintSurface {
     private(set) var revision = 0
     /// the area each recent revision changed
     @ObservationIgnored private var damage: [(revision: Int, rect: CGRect)] = []
-    @ObservationIgnored private let context: CGContext
+    @ObservationIgnored private var context: CGContext
     /// the pixels as the GPU reads them, sharing the bitmap's memory; nil without a GPU
-    @ObservationIgnored let texture: MTLTexture?
+    @ObservationIgnored private(set) var texture: MTLTexture?
     @ObservationIgnored private var stroke: Stroke?
     /// coverage of the stroke underway, shared by every surface
     private static var buffer = StrokeBuffer(width: 0, height: 0)
@@ -104,22 +125,33 @@ final class PaintSurface {
     }
 
     init?(image: CGImage, format: SurfaceFormat) {
-        let pixels = Self.pixels(width: image.width, height: image.height, format: format)
-        guard let context = pixels.map({ format.context(width: image.width, height: image.height,
-                                                        data: $0.buffer.contents(), bytesPerRow: $0.bytesPerRow) })
-                ?? format.context(width: image.width, height: image.height)
+        guard let (context, texture) = Self.bitmap(width: image.width, height: image.height, format: format)
         else { return nil }
+        context.saveGState()
+        // back to bottom-left for the image to land upright
+        context.concatenate(context.ctm.inverted())
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        // Flip once so every later draw uses top-left image coordinates.
-        context.translateBy(x: 0, y: CGFloat(image.height))
-        context.scaleBy(x: 1, y: -1)
+        context.restoreGState()
 
         guard let snapshot = context.makeImage() else { return nil }
         self.format = format
         self.context = context
         self.snapshot = snapshot
         self.size = CGSize(width: image.width, height: image.height)
-        texture = pixels?.texture
+        self.texture = texture
+    }
+
+    /// a transparent bitmap drawn to in top-left image coordinates, and the texture sharing its memory
+    private static func bitmap(width: Int, height: Int, format: SurfaceFormat)
+        -> (context: CGContext, texture: MTLTexture?)? {
+        let pixels = pixels(width: width, height: height, format: format)
+        guard let context = pixels.map({ format.context(width: width, height: height,
+                                                        data: $0.buffer.contents(), bytesPerRow: $0.bytesPerRow) })
+                ?? format.context(width: width, height: height)
+        else { return nil }
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        return (context, pixels?.texture)
     }
 
     private static let device = MTLCreateSystemDefaultDevice()
@@ -372,6 +404,48 @@ final class PaintSurface {
             }
         }
         refresh(tile.rect)
+    }
+
+    // MARK: Resizing
+
+    /// moves the pixels onto a canvas covering `rect` of this one
+    /// `revealed` fills in where it's larger, in the new canvas's pixels
+    /// returns the pixels left outside it, in the old canvas's, without the fully transparent tiles
+    func reframe(to rect: CGRect, revealing revealed: [PixelTile]) -> [PixelTile] {
+        let bounds = CGRect(origin: .zero, size: size)
+        let hidden = bounds.strips(around: rect).compactMap { tile(from: snapshot, in: $0) }.filter { !$0.isClear }
+        guard let (new, texture) = Self.bitmap(width: Int(rect.width), height: Int(rect.height), format: format),
+              let to = new.data, let from = context.data
+        else { fatalError("no memory for a \(rect.size) layer") }
+
+        let pixelBytes = format.bytesPerPixel
+        let kept = bounds.intersection(rect)
+        if !kept.isEmpty {
+            for y in Int(kept.minY)..<Int(kept.maxY) {
+                (to + (y - Int(rect.minY)) * new.bytesPerRow + Int(kept.minX - rect.minX) * pixelBytes)
+                    .copyMemory(from: from + y * context.bytesPerRow + Int(kept.minX) * pixelBytes,
+                                byteCount: Int(kept.width) * pixelBytes)
+            }
+        }
+        for tile in revealed {
+            let rowBytes = Int(tile.rect.width) * pixelBytes
+            tile.bytes.withUnsafeBytes { bytes in
+                guard let start = bytes.baseAddress else { return }
+                for row in 0..<Int(tile.rect.height) {
+                    (to + (Int(tile.rect.minY) + row) * new.bytesPerRow + Int(tile.rect.minX) * pixelBytes)
+                        .copyMemory(from: start + row * rowBytes, byteCount: rowBytes)
+                }
+            }
+        }
+
+        context = new
+        self.texture = texture
+        size = rect.size
+        // areas in the old canvas's pixels mean nothing now
+        damage.removeAll()
+        refresh(CGRect(origin: .zero, size: size))
+        damage.removeAll()
+        return hidden
     }
 
     // MARK: Dabs

@@ -544,12 +544,16 @@ struct CanvasView: View {
             showingTimeline = false
             showingBrushes = false
             showingColors = false
-            if document.hasUnsavedChanges || document.selectionUnsaved {
+            // an op still running may leave changes of its own
+            if document.hasUnsavedChanges || document.selectionUnsaved || ops.busy != nil {
                 do {
                     let url = file.url
-                    let full = document.hasUnsavedChanges
                     try await ops.run("Saving…") {
-                        if full { try await document.save(to: url) } else { try await document.saveSelection(to: url) }
+                        if document.hasUnsavedChanges {
+                            try await document.save(to: url)
+                        } else if document.selectionUnsaved {
+                            try await document.saveSelection(to: url)
+                        }
                     }
                     cache.saved(url)
                 } catch {

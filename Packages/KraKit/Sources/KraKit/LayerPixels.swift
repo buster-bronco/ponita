@@ -62,6 +62,17 @@ extension KraArchive {
         return image
     }
 
+    /// pixels of the paint entry named `entry`, a layer's `filename` or a keyframe's `frame`
+    public func image(of entry: String, in document: KraDocument) throws -> CGImage {
+        for layer in document.layers.flattened where layer.kind == .paint {
+            if let keyframe = layer.keyframes?.first(where: { $0.frame == entry }) {
+                return try image(of: layer, in: document, keyframe: keyframe)
+            }
+            if layer.filename == entry { return try image(of: layer, in: document) }
+        }
+        throw OpenError.missingEntry(entry)
+    }
+
     /// the image's profile, else Krita's default for its colorspace; nil for colour models KraKit doesn't read
     public func colorSpace(of document: KraDocument) -> CGColorSpace? {
         guard let format = PixelFormat(colorSpace: document.colorSpace) else { return nil }

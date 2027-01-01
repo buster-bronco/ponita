@@ -23,6 +23,9 @@ final class Document {
 
     /// each entry's surface and revision as last saved, by layer filename or keyframe frame
     private var saved: [String: (surface: PaintSurface, revision: Int)]
+    /// the canvas's top-left in the pixels of the canvas first opened, and where the file has it
+    private var origin = (x: 0, y: 0)
+    private var savedOrigin = (x: 0, y: 0)
     /// the layer the file marks selected
     private var savedSelection: Layer.ID?
 
@@ -52,12 +55,15 @@ final class Document {
         }
         var animation = stack.animation
         animation?.currentTime = time
-        let save = KraSave(width: Int(stack.size.width), height: Int(stack.size.height),
+        let origin = origin
+        let save = KraSave(x: origin.x - savedOrigin.x, y: origin.y - savedOrigin.y,
+                           width: Int(stack.size.width), height: Int(stack.size.height),
                            layers: Self.marking(stack.layers, selected: selection), animation: animation,
                            pixels: changed.mapValues(\.snapshot), merged: stack.render())
         try await Task.detached { try KraArchive.save(save, to: url, from: url) }.value
         guard !copy else { return }
         saved = saving
+        savedOrigin = origin
         savedSelection = selection
         history.markClean()
     }
@@ -107,6 +113,42 @@ final class Document {
         guard area != selectionArea else { return }
         record(SelectionEdit(before: selectionArea, after: area))
         selectionArea = area
+    }
+
+    // MARK: canvas size
+
+    /// makes the canvas cover `rect`, whole pixels of the current one, as one undo step
+    /// saves to `url` first, so the file holds what ends up off the canvas; new areas are filled from it
+    /// throws with the canvas unchanged
+    func resize(to rect: CGRect, url: URL) async throws {
+        commitEdit()
+        if hasUnsavedChanges { try await save(to: url) }
+        let old = CGRect(origin: .zero, size: stack.size).offsetBy(dx: -rect.minX, dy: -rect.minY)
+        let strips = CGRect(origin: .zero, size: rect.size).strips(around: old)
+        var surfaces: [(surface: PaintSurface, tiles: [PixelTile])] = []
+        if strips.isEmpty {
+            surfaces = stack.entries.values.map { ($0, []) }
+        } else {
+            let file = try await Task.detached {
+                try KraArchive(url: url).document().reframed(x: Int(rect.minX), y: Int(rect.minY),
+                                                             width: Int(rect.width), height: Int(rect.height))
+            }.value
+            for (name, surface) in stack.entries {
+                let image = try await Task.detached { try KraArchive(url: url).image(of: name, in: file) }.value
+                let tiles = strips.compactMap { surface.tile(from: image, in: $0) }.filter { !$0.isClear }
+                surfaces.append((surface, tiles))
+            }
+        }
+        let edit = ResizeEdit(to: rect, from: self, surfaces: surfaces)
+        edit.apply(to: self)
+        record(edit)
+    }
+
+    /// follows the surfaces onto a canvas covering `rect` of this one
+    func reframed(to rect: CGRect) {
+        stack.size = rect.size
+        origin.x += Int(rect.minX)
+        origin.y += Int(rect.minY)
     }
 
     // MARK: layer tree edits

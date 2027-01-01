@@ -106,6 +106,49 @@ final class PixelEdit: Command {
     func revert(on document: Document) { surface.swap(&tile) }
 }
 
+/// a change of canvas size, moving every surface and the selection area with it
+/// each way swaps the pixels off the canvas with the ones coming back, so `tiles` is always what's hidden
+final class ResizeEdit: Command {
+    let name = "Resize Canvas"
+    /// the new canvas in the old one's pixels
+    private let rect: CGRect
+    private let oldSize: CGSize
+    private var surfaces: [(surface: PaintSurface, tiles: [PixelTile])]
+    private let oldArea: CGPath?
+    private let newArea: CGPath?
+
+    /// `surfaces` each with the pixels the new canvas reveals, in its own pixels
+    init(to rect: CGRect, from document: Document, surfaces: [(surface: PaintSurface, tiles: [PixelTile])]) {
+        self.rect = rect
+        self.surfaces = surfaces
+        oldSize = document.stack.size
+        oldArea = document.selectionArea
+        var move = CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
+        let area = oldArea?.copy(using: &move)?
+            .intersection(CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil))
+        newArea = area?.boundingBoxOfPath.isEmpty == false ? area : nil
+    }
+
+    var cost: Int { surfaces.reduce(0) { $0 + $1.tiles.reduce(0) { $0 + $1.bytes.count } } }
+
+    func apply(to document: Document) {
+        move(document, to: rect)
+        document.selectionArea = newArea
+    }
+
+    func revert(on document: Document) {
+        move(document, to: CGRect(x: -rect.minX, y: -rect.minY, width: oldSize.width, height: oldSize.height))
+        document.selectionArea = oldArea
+    }
+
+    private func move(_ document: Document, to rect: CGRect) {
+        for i in surfaces.indices {
+            surfaces[i].tiles = surfaces[i].surface.reframe(to: rect, revealing: surfaces[i].tiles)
+        }
+        document.reframed(to: rect)
+    }
+}
+
 /// several commands as one step, reverted in reverse order
 struct CommandGroup: Command {
     let name: String
