@@ -18,9 +18,11 @@ struct ChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(.hoverEffect, Capsule())
+            .hoverEffect(.highlight)
             .frame(minWidth: Chrome.target, minHeight: Chrome.target)
             .contentShape(Rectangle())
-            .hoverEffect(.highlight)
             .foregroundStyle(.primary)
             .opacity(isEnabled ? (configuration.isPressed ? 0.4 : 1) : 0.3)
     }
@@ -42,9 +44,11 @@ struct ChromeToggleStyle: ToggleStyle {
                 .padding(.vertical, 6)
                 .foregroundStyle(configuration.isOn ? Color(uiColor: .systemBackground) : .primary)
                 .background(configuration.isOn ? Chrome.ink : .clear, in: Capsule())
+                // same shape as the on pill
+                .contentShape(.hoverEffect, Capsule())
+                .hoverEffect(.highlight)
                 .frame(minWidth: Chrome.target, minHeight: Chrome.target)
                 .contentShape(Rectangle())
-                .hoverEffect(.highlight)
         }
         .buttonStyle(PressDim())
         .opacity(isEnabled ? 1 : 0.3)
