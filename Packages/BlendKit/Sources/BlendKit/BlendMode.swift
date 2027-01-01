@@ -77,6 +77,17 @@ public enum BlendMode: Int, CaseIterable, Sendable {
     case intensity
     case incIntensity
     case decIntensity
+    case destinationIn
+    case destinationAtop
+    case copy
+    case copyRed
+    case copyGreen
+    case copyBlue
+    case alphaDarken
+    case clear
+    case plus
+    case minus
+    case colorize
 
     /// sections of Krita's blend mode menu
     public enum Category: String, CaseIterable, Sendable {
@@ -181,6 +192,17 @@ public enum BlendMode: Int, CaseIterable, Sendable {
         case .intensity: ("intensity", "Intensity", .hsx)
         case .incIntensity: ("inc_intensity", "Increase Intensity", .hsx)
         case .decIntensity: ("dec_intensity", "Decrease Intensity", .hsx)
+        case .destinationIn: ("destination-in", "Destination In", .misc)
+        case .destinationAtop: ("destination-atop", "Destination Atop", .misc)
+        case .copy: ("copy", "Copy", .misc)
+        case .copyRed: ("copy_red", "Copy Red", .misc)
+        case .copyGreen: ("copy_green", "Copy Green", .misc)
+        case .copyBlue: ("copy_blue", "Copy Blue", .misc)
+        case .alphaDarken: ("alphadarken", "Alpha Darken", .misc)
+        case .clear: ("clear", "Clear", .misc)
+        case .plus: ("plus", "Plus", .arithmetic)
+        case .minus: ("minus", "Minus", .arithmetic)
+        case .colorize: ("colorize", "Colorize", .misc)
         }
     }
 }

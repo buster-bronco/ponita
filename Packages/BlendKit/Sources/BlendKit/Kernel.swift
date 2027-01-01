@@ -192,8 +192,21 @@ enum Kernel {
         float sa = s.a * opacity, da = d.a;
         if (m == blend::erase) return d * (1 - sa);
         if (m == blend::behind) return d + s * opacity * (1 - da);
+        if (m == blend::destinationIn) return d * sa;
+        if (m == blend::destinationAtop) return float4(d.rgb * sa + s.rgb * opacity * (1 - da), sa);
+        if (m == blend::copy) return mix(d, s, opacity);
         float3 cs = s.a > 0 ? s.rgb / s.a : float3(0);
         float3 cd = da > 0 ? d.rgb / da : float3(0);
+        if (m == blend::copyRed || m == blend::copyGreen || m == blend::copyBlue) {
+            int i = m - blend::copyRed;
+            cd[i] = mix(cd[i], cs[i], sa);
+            return float4(cd * da, da);
+        }
+        // opacity caps the alpha; the layer's own alpha is the flow toward it
+        if (m == blend::alphaDarken) {
+            float a = opacity > da ? mix(da, opacity, s.a) : da;
+            return float4((da > 0 ? mix(cd, cs, sa) : cs) * a, a);
+        }
         float3 b = clamp(blend::apply(m, cs, cd), 0.0, 1.0);
         if (clip > 0) return float4(mix(cd, b, sa) * da, da);
         float3 c = sa * (1 - da) * cs + da * (1 - sa) * cd + sa * da * b;
