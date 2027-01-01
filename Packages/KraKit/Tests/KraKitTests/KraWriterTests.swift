@@ -83,6 +83,38 @@ func rewrittenLayersKeepTheirPixelsAndDepth(_ depth: String) throws {
     #expect(throws: (any Error).self) { try saved.data(at: dir + "layers/" + removed.filename) }
 }
 
+@Test func movingTheSelectionKeepsEveryOtherEntry() throws {
+    let source = examples.appending(path: "calas.kra")
+    let kra = try KraArchive(url: source)
+    let doc = try kra.document()
+    let target = try #require(doc.layers.flattened.first { $0.id != doc.layers.selectedID })
+    func mark(_ list: [Layer]) -> [Layer] {
+        list.map { layer in
+            var layer = layer
+            layer.selected = layer.id == target.id
+            layer.children = layer.children.map(mark)
+            return layer
+        }
+    }
+
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.save(KraSave(width: doc.width, height: doc.height, layers: mark(doc.layers),
+                                animation: doc.animation, pixels: [:], merged: nil), to: url, from: source)
+
+    let saved = try KraArchive(url: url)
+    #expect(try saved.document().layers.selectedID == target.id)
+    #expect(Set(saved.paths) == Set(kra.paths))
+    for path in kra.paths where path != "maindoc.xml" {
+        if path.hasSuffix(".xml") {
+            #expect(try tree(AEXMLDocument(xml: saved.data(at: path)).root)
+                    == tree(AEXMLDocument(xml: kra.data(at: path)).root), "\(path)")
+        } else {
+            #expect(try saved.data(at: path) == kra.data(at: path), "\(path)")
+        }
+    }
+}
+
 @Test func offsetsStayPutAcrossSaves() throws {
     let source = fixture("depth-rgba-u8")
     let kra = try KraArchive(url: source)

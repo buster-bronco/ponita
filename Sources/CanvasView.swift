@@ -491,10 +491,13 @@ struct CanvasView: View {
             showingTimeline = false
             showingBrushes = false
             showingColors = false
-            if document.hasUnsavedChanges {
+            if document.hasUnsavedChanges || document.selectionUnsaved {
                 do {
                     let url = file.url
-                    try await ops.run("Saving…") { try await document.save(to: url) }
+                    let full = document.hasUnsavedChanges
+                    try await ops.run("Saving…") {
+                        if full { try await document.save(to: url) } else { try await document.saveSelection(to: url) }
+                    }
                     cache.saved(url)
                 } catch {
                     saveFailure = SaveFailure(message: error.localizedDescription, leaving: leaving)
@@ -619,7 +622,12 @@ struct CanvasView: View {
                 try await Task.detached { try LayerStack.decode(url) }.value
             }
             let stack = LayerStack(decoded)
-            document = Document(stack: stack, selection: stack.layers.selectedID,
+            // the file's layer when it can be painted on, else the top paintable one
+            let paintable = stack.layers.paintableIDs
+            let selection = stack.layers.selectedID.flatMap { paintable.contains($0) ? $0 : nil }
+                ?? stack.layers.flattened.first { paintable.contains($0.id) }?.id
+                ?? stack.layers.selectedID
+            document = Document(stack: stack, selection: selection,
                                 readOnly: decoded.document.unwritableColorSpace, preview: decoded.preview)
             if let document { cache.store(document, for: url) }
         } catch {

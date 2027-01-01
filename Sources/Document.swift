@@ -23,6 +23,8 @@ final class Document {
 
     /// each entry's surface and revision as last saved, by layer filename or keyframe frame
     private var saved: [String: (surface: PaintSurface, revision: Int)]
+    /// the layer the file marks selected
+    private var savedSelection: Layer.ID?
 
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
     private var session: (name: String, before: LayerTreeEdit.Snapshot)?
@@ -34,9 +36,11 @@ final class Document {
         self.preview = preview
         self.time = stack.animation?.currentTime ?? 0
         self.saved = stack.entries.mapValues { ($0, $0.revision) }
+        self.savedSelection = stack.layers.selectedID
     }
 
     var hasUnsavedChanges: Bool { !history.isClean || session != nil }
+    var selectionUnsaved: Bool { selection != savedSelection }
 
     /// writes the document over the file at `url`, keeping what ponita doesn't edit; a `copy` leaves the document unsaved
     func save(to url: URL, copy: Bool = false) async throws {
@@ -54,7 +58,19 @@ final class Document {
         try await Task.detached { try KraArchive.save(save, to: url, from: url) }.value
         guard !copy else { return }
         saved = saving
+        savedSelection = selection
         history.markClean()
+    }
+
+    /// writes only the selected layer and frame over the file at `url`, keeping its pixels and merged image
+    func saveSelection(to url: URL) async throws {
+        var animation = stack.animation
+        animation?.currentTime = time
+        let save = KraSave(width: Int(stack.size.width), height: Int(stack.size.height),
+                           layers: Self.marking(stack.layers, selected: selection), animation: animation,
+                           pixels: [:], merged: nil)
+        try await Task.detached { try KraArchive.save(save, to: url, from: url) }.value
+        savedSelection = selection
     }
 
     private static func marking(_ layers: [Layer], selected id: Layer.ID?) -> [Layer] {
