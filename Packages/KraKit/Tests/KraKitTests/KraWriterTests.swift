@@ -132,13 +132,8 @@ func rewrittenLayersKeepTheirPixelsAndDepth(_ depth: String) throws {
 /// the layer's pixels in a window one tile wider than the canvas on every side
 private func wideImage(of layer: Layer, in doc: KraDocument, kra: KraArchive) throws -> CGImage {
     let margin = TileFormat.side
-    var moved = layer
-    moved.x += margin
-    moved.y += margin
-    let wide = KraDocument(name: doc.name, width: doc.width + 2 * margin, height: doc.height + 2 * margin,
-                           colorSpace: doc.colorSpace, resolution: doc.resolution, layers: doc.layers,
-                           animation: doc.animation)
-    return try kra.image(of: moved, in: wide)
+    let wide = doc.reframed(x: -margin, y: -margin, width: doc.width + 2 * margin, height: doc.height + 2 * margin)
+    return try kra.image(of: try #require(wide.layers.layer(id: layer.id)), in: wide)
 }
 
 /// every .kra in the examples folder
@@ -323,4 +318,85 @@ func blankFilesReopenInEveryFormat(_ depth: String) throws {
         try KraArchive.create(KraBlank(width: 0, height: 10, format: format, resolution: 300, background: nil),
                               named: "blank", at: temporaryURL())
     }
+}
+
+/// pixels of every paint entry in `doc`, by entry name
+private func entryImages(_ kra: KraArchive, in doc: KraDocument) throws -> [String: CGImage] {
+    var out: [String: CGImage] = [:]
+    for layer in doc.layers.flattened where layer.kind == .paint {
+        for keyframe in layer.keyframes ?? [] {
+            out[keyframe.frame] = try kra.image(of: layer, in: doc, keyframe: keyframe)
+        }
+        if layer.keyframes == nil { out[layer.filename] = try kra.image(of: layer, in: doc) }
+    }
+    return out
+}
+
+/// saves `source` cropped, then enlarged back, checking each canvas's pixels against the original
+private func checkCropAndBack(_ source: URL) throws {
+    let kra = try KraArchive(url: source)
+    let doc = try kra.document()
+    let x = doc.width / 5, y = doc.height / 3
+    let cropped = doc.reframed(x: x, y: y, width: doc.width / 2, height: doc.height / 2)
+    let expected = try entryImages(kra, in: cropped)
+
+    let small = temporaryURL(), back = temporaryURL()
+    defer { for url in [small, back] { try? FileManager.default.removeItem(at: url) } }
+    // the layers as the app holds them, with the offsets they loaded with
+    try KraArchive.save(KraSave(x: x, y: y, width: cropped.width, height: cropped.height, layers: doc.layers,
+                                animation: doc.animation, pixels: expected, merged: nil), to: small, from: source)
+    let smallKra = try KraArchive(url: small)
+    let smallDoc = try smallKra.document()
+    #expect(smallDoc.width == cropped.width && smallDoc.height == cropped.height)
+    #expect(smallDoc.layers == cropped.layers)
+    #expect(try entryImages(smallKra, in: smallDoc).mapValues(bytes) == expected.mapValues(bytes))
+    for entry in expected.keys {
+        let path = "\(doc.name)/layers/\(entry)"
+        #expect(try smallKra.data(at: path) == kra.data(at: path), "\(path)")
+    }
+
+    try KraArchive.save(KraSave(x: -x, y: -y, width: doc.width, height: doc.height, layers: doc.layers,
+                                animation: doc.animation, pixels: [:], merged: nil), to: back, from: small)
+    let backKra = try KraArchive(url: back)
+    let backDoc = try backKra.document()
+    #expect(backDoc.layers == doc.layers)
+    #expect(try entryImages(backKra, in: backDoc).mapValues(bytes) == entryImages(kra, in: doc).mapValues(bytes))
+}
+
+@Test(arguments: ["depth-rgba-u8", "depth-graya-f16", "bounce-group"])
+func croppingKeepsWhatIsOffTheCanvas(_ file: String) throws {
+    try checkCropAndBack(fixture(file))
+}
+
+@Test func croppingKeepsTheBackgroundColor() throws {
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.create(blank(try #require(PixelFormat(colorSpace: "RGBA")), background: CGColor(gray: 1, alpha: 1)),
+                          named: "blank", at: url)
+    try checkCropAndBack(url)
+}
+
+@Test func croppingMovesMasks() throws {
+    let source = fixture("Horsedivers")
+    let doc = try KraArchive(url: source).document()
+    let url = temporaryURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try KraArchive.save(KraSave(x: 10, y: 20, width: doc.width, height: doc.height, layers: doc.layers,
+                                animation: doc.animation, pixels: [:], merged: nil), to: url, from: source)
+    func masks(_ url: URL) throws -> [[Int?]] {
+        try AEXMLDocument(xml: KraArchive(url: url).data(at: "maindoc.xml")).root
+            .allDescendants { $0.name == "mask" }.map { el in ["x", "y"].map { el.attributes[$0].flatMap(Int.init) } }
+    }
+    let before = try masks(source)
+    #expect(!before.isEmpty)
+    #expect(try masks(url) == before.map { [$0[0].map { $0 - 10 }, $0[1].map { $0 - 20 }] })
+}
+
+// its offset is from the layer it copies, which moves with the canvas
+@Test func reframingLeavesClonesOnTheirSource() {
+    var clone = Layer(kind: .clone, name: "Clone", filename: "layer1")
+    (clone.x, clone.y) = (4, 6)
+    let doc = KraDocument(name: "image", width: 20, height: 20, colorSpace: "RGBA", resolution: 300, layers: [clone],
+                          animation: nil)
+    #expect(doc.reframed(x: 3, y: 5, width: 10, height: 10).layers == [clone])
 }

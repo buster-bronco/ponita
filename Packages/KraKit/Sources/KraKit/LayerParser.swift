@@ -15,6 +15,30 @@ public struct KraDocument: Sendable {
     public let layers: [Layer]
     /// nil for a file with no animation settings saved.
     public let animation: Animation?
+
+    /// the document on a canvas `width` × `height` with its top-left at `x`, `y` of this one
+    public func reframed(x: Int, y: Int, width: Int, height: Int) -> KraDocument {
+        func moved(_ layers: [Layer]) -> [Layer] {
+            layers.map { layer in
+                var layer = layer
+                // a clone's offset is from the layer it copies
+                if layer.kind != .clone {
+                    layer.x -= x
+                    layer.y -= y
+                }
+                layer.keyframes = layer.keyframes?.map { keyframe in
+                    var keyframe = keyframe
+                    keyframe.x -= x
+                    keyframe.y -= y
+                    return keyframe
+                }
+                layer.children = layer.children.map(moved)
+                return layer
+            }
+        }
+        return KraDocument(name: name, width: width, height: height, colorSpace: colorSpace, resolution: resolution,
+                           layers: moved(layers), animation: animation)
+    }
 }
 
 extension KraArchive {

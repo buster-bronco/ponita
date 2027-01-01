@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 
 /// a save's layer tree, timeline and changed pixels
 public struct KraSave: Sendable {
+    /// the canvas's top-left in the source file's pixels
+    public var x: Int
+    public var y: Int
     public var width: Int
     public var height: Int
     /// top of stack first
@@ -17,8 +20,10 @@ public struct KraSave: Sendable {
     /// flattened image for mergedimage.png and preview.png
     public var merged: CGImage?
 
-    public init(width: Int, height: Int, layers: [Layer], animation: Animation?,
+    public init(x: Int = 0, y: Int = 0, width: Int, height: Int, layers: [Layer], animation: Animation?,
                 pixels: [String: CGImage], merged: CGImage?) {
+        self.x = x
+        self.y = y
         self.width = width
         self.height = height
         self.layers = layers
@@ -139,7 +144,10 @@ private struct KraWriter {
     static let documentInfoDoctype = "document-info PUBLIC '-//KDE//DTD document-info 1.1//EN' 'http://www.calligra.org/DTD/document-info-1.1.dtd'"
 
     func write(to url: URL) throws {
+        // the source as it sits on the saved canvas
         let sourceDoc = try source?.document()
+            .reframed(x: save.x, y: save.y, width: save.width, height: save.height)
+        let moved = save.x != 0 || save.y != 0
         let sourcePaths = Set(source?.paths ?? [])
         let sourceLayers = Dictionary(uniqueKeysWithValues: (sourceDoc?.layers.flattened ?? []).map { ($0.id, $0) })
 
@@ -182,6 +190,20 @@ private struct KraWriter {
             guard sourcePaths.contains(path), path.hasPrefix(dir) else { return sourcePaths.contains(path) }
             let file = String(path.dropFirst(dir.count))
             return !droppedFiles.contains(path) && !droppedOwners.contains { file == $0 || file.hasPrefix($0 + ".") }
+        }
+
+        if moved {
+            // masks, unread layers, and keyframes of anything but paint
+            for el in layerList.allDescendants(where: { $0.attributes["nodetype"] != nil }) {
+                let layer = Self.uuid(of: el).flatMap { sourceLayers[$0] }
+                if layer == nil { shift(el) }
+                guard layer?.kind != .paint, let file = el.attributes["keyframes"], sourceHas(dir + file),
+                      let data = try source?.data(at: dir + file) else { continue }
+                let keyframes = try AEXMLDocument(xml: data)
+                for offset in keyframes.root.allDescendants(where: { $0.name == "offset" }) { shift(offset) }
+                outputs[dir + file] = Output(data: Self.xml(keyframes.root, doctype: Self.keyframesDoctype),
+                                             compressed: true)
+            }
         }
 
         /// a layer's stored format; new layers take the image's
@@ -268,7 +290,7 @@ private struct KraWriter {
 
                 if layer.isAnimated, let keyframes = layer.keyframes {
                     let path = dir + (original[layer.id]?.attributes["keyframes"] ?? layer.filename + ".keyframes.xml")
-                    if previous?.keyframes != keyframes || !sourceHas(path) {
+                    if moved || previous?.keyframes != keyframes || !sourceHas(path) {
                         outputs[path] = Output(data: keyframesXML(keyframes, base: sourceHas(path) ? path : nil),
                                                compressed: true)
                     }
@@ -350,11 +372,19 @@ private struct KraWriter {
 
     // MARK: layer tree
 
-    /// paint offsets as stored: an entry the source holds keeps its offset, a new one sits at the origin
+    /// moves an element's offset onto the saved canvas
+    private func shift(_ el: AEXMLElement) {
+        for (key, by) in [("x", save.x), ("y", save.y)] {
+            if let value = el.attributes[key].flatMap(Int.init) { el.attributes[key] = String(value - by) }
+        }
+    }
+
+    /// offsets as stored: an entry the source holds keeps its offset, a new one sits at the origin
     private func placed(_ layer: Layer, source: [Layer.ID: Layer], entries: Set<String>, dir: String) -> Layer {
         var layer = layer
+        let previous = source[layer.id]
+        if layer.kind != .paint, let previous { (layer.x, layer.y) = (previous.x, previous.y) }
         if layer.kind == .paint {
-            let previous = source[layer.id]
             func offset(of entry: String, stored: (x: Int, y: Int)?) -> (x: Int, y: Int) {
                 save.pixels[entry] == nil || entries.contains(dir + entry) ? stored ?? (0, 0) : (0, 0)
             }
