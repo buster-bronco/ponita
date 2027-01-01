@@ -219,6 +219,20 @@ struct BottomBar<Leading: View, Middle: View, Trailing: View>: View {
     }
 }
 
+/// a short message floating over the bottom bar
+struct BarNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Chrome.fill, in: Capsule())
+            .overlay { Capsule().strokeBorder(Chrome.line) }
+    }
+}
+
 /// an open window: its button's bounds, the side it opens toward, and how to close it
 private struct PanelItem: Identifiable {
     let id: UUID

@@ -30,9 +30,6 @@ struct NewCanvasSheet: View {
     }()
     /// Krita's default image size
     private static let initial = sizes[1]
-    private static let maxSide = 16384
-    /// share of the device's memory one layer may take, leaving room for more layers, the composite and undo
-    private static let memoryShare = 8
 
     let create: (KraBlank, String) -> Void
 
@@ -194,9 +191,7 @@ struct NewCanvasSheet: View {
 
     private var sizeProblem: String? {
         guard let blank else { return "Width, height and resolution must be at least 1." }
-        let layerBytes = UInt64(blank.width * blank.height * format.pixelSize)
-        if max(blank.width, blank.height) > Self.maxSide
-            || layerBytes > ProcessInfo.processInfo.physicalMemory / UInt64(Self.memoryShare) {
+        if !CanvasLimits.fits(width: blank.width, height: blank.height, pixelSize: format.pixelSize) {
             return "Too large to paint on this iPad. Reduce the size or depth."
         }
         return nil
@@ -204,7 +199,7 @@ struct NewCanvasSheet: View {
 }
 
 /// digits typed into a short field, with the unit beside it
-private struct NumberField: View {
+struct NumberField: View {
     let label: String
     @Binding var text: String
     let unit: String

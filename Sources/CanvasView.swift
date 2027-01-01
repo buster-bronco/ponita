@@ -68,8 +68,8 @@ struct CanvasView: View {
     /// a stroke, lasso or gradient drag is underway
     private var drawing: Bool { strokeTarget != nil || !lasso.isEmpty || gradientDrag != nil }
 
-    /// a stroke, transform or file op is underway
-    private var busy: Bool { drawing || transforming != nil || ops.busy != nil }
+    /// a stroke, transform, canvas resize or file op is underway
+    private var busy: Bool { drawing || transforming != nil || cropping != nil || ops.busy != nil }
 
     // filling
     @AppStorage("fillOptions") private var storedFillOptions = Data()
@@ -109,6 +109,10 @@ struct CanvasView: View {
     @AppStorage("transformLockWidth") private var lockWidth = false
     @AppStorage("transformLockHeight") private var lockHeight = false
 
+    // resizing the canvas
+    @State private var cropping: CropSession?
+    @AppStorage("cropLockAspect") private var lockAspect = false
+
     /// On-screen size of the canvas before zoom/rotate/pan.
     @State private var viewSize: CGSize = .zero
 
@@ -134,6 +138,17 @@ struct CanvasView: View {
     /// A point in the container's local space, relative to its center.
     private func fromCenter(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x - containerSize.width / 2, y: p.y - containerSize.height / 2)
+    }
+
+    /// image pixels to points in the container, as the canvas is shown
+    private func imageToContainer(_ document: Document) -> CGAffineTransform {
+        let scale = viewSize.width / document.stack.size.width
+        return CGAffineTransform(translationX: containerSize.width / 2 + transform.pan.width,
+                                 y: containerSize.height / 2 + transform.pan.height)
+            .scaledBy(x: transform.zoom, y: transform.zoom)
+            .rotated(by: transform.angle.radians)
+            .translatedBy(x: -viewSize.width / 2, y: -viewSize.height / 2)
+            .scaledBy(x: scale, y: scale)
     }
 
     private func navigate(_ change: (inout ViewTransform) -> Void) {
@@ -211,8 +226,13 @@ struct CanvasView: View {
                 app.endBackgroundTask(task)
             }
         }
+        .overlay {
+            if let document, let cropping {
+                CropOverlay(session: cropping, toScreen: imageToContainer(document))
+            }
+        }
         .overlay(alignment: sidebarSide.edge(layoutDirection) == .leading ? .leading : .trailing) {
-            if let document, document.readOnly == nil, tool == .brush,
+            if let document, document.readOnly == nil, tool == .brush, cropping == nil,
                let index = brushes.firstIndex(where: { $0.id == brushID }) {
                 BrushSidebar(brush: $brushes[index], erasing: $erasing, edge: sidebarSide.edge(layoutDirection))
                     .padding(.horizontal, 8)
@@ -231,63 +251,77 @@ struct CanvasView: View {
                 .frame(height: Chrome.bottomBar)
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 8) {
-                        if let fillMiss, tool == .fill {
-                            Text(fillMiss.message)
-                                .font(.footnote)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Chrome.fill, in: Capsule())
-                                .overlay { Capsule().strokeBorder(Chrome.line) }
+                        if let problem = cropping?.problem(for: document.stack) {
+                            BarNote(text: problem)
+                        } else if let fillMiss, tool == .fill {
+                            BarNote(text: fillMiss.message)
                                 .task {
                                     try? await Task.sleep(for: .seconds(4))
                                     self.fillMiss = nil
                                 }
                         }
-                        BottomBar {
-                            Button { showingTimeline.toggle() } label: {
-                                Label { Text("\(document.time)").monospacedDigit() } icon: {
-                                    Image(systemName: "film.stack")
-                                }
+                        if let session = cropping {
+                            BottomBar {
+                            } middle: {
+                                CropOptions(session: Binding(get: { cropping ?? session }, set: { cropping = $0 }),
+                                            lockAspect: $lockAspect,
+                                            selection: document.selectionArea?.boundingBoxOfPath,
+                                            blocked: session.problem(for: document.stack) != nil,
+                                            cancel: endCrop,
+                                            apply: { Task { await applyCrop(document) } })
+                            } trailing: {
                             }
-                            .labelStyle(.titleAndIcon)
-                            .accessibilityLabel("Timeline, frame \(document.time)")
-                            .panel(isPresented: $showingTimeline, opens: .top) {
-                                FramesPanel()
-                                    .environment(document)
-                                    .frame(width: 500)
-                            }
-                        } middle: {
-                            switch tool {
-                            case .brush:
-                                Spacer()
-                            case .fill:
-                                FillBar(options: fillOptions)
-                            case .gradient:
-                                GradientBar(options: gradientOptions)
-                            case .marquee:
-                                if let surface = transforming?.surface {
-                                    TransformOptions(
-                                        lockWidth: $lockWidth, lockHeight: $lockHeight,
-                                        flipX: Binding(get: { surface.floating?.box.flipX ?? false },
-                                                       set: { surface.floating?.box.flipX = $0 }),
-                                        flipY: Binding(get: { surface.floating?.box.flipY ?? false },
-                                                       set: { surface.floating?.box.flipY = $0 }),
-                                        cancel: cancelTransform,
-                                        apply: { applyTransform(document) })
-                                } else {
-                                    MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
-                                                   canLift: document.stack.paintTarget(for: document.selection) != nil,
-                                                   deselect: { document.select(nil) },
-                                                   cut: { cutToNewLayer(document) },
-                                                   transform: { beginTransform(document) })
-                                }
-                            }
-                        } trailing: {
-                            ColorPill(colors: colors, showingPicker: $showingColors)
+                        } else {
+                            toolBar(document)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
+        }
+    }
+
+    private func toolBar(_ document: Document) -> some View {
+        BottomBar {
+            Button { showingTimeline.toggle() } label: {
+                Label { Text("\(document.time)").monospacedDigit() } icon: {
+                    Image(systemName: "film.stack")
+                }
+            }
+            .labelStyle(.titleAndIcon)
+            .accessibilityLabel("Timeline, frame \(document.time)")
+            .panel(isPresented: $showingTimeline, opens: .top) {
+                FramesPanel()
+                    .environment(document)
+                    .frame(width: 500)
+            }
+        } middle: {
+            switch tool {
+            case .brush:
+                Spacer()
+            case .fill:
+                FillBar(options: fillOptions)
+            case .gradient:
+                GradientBar(options: gradientOptions)
+            case .marquee:
+                if let surface = transforming?.surface {
+                    TransformOptions(
+                        lockWidth: $lockWidth, lockHeight: $lockHeight,
+                        flipX: Binding(get: { surface.floating?.box.flipX ?? false },
+                                       set: { surface.floating?.box.flipX = $0 }),
+                        flipY: Binding(get: { surface.floating?.box.flipY ?? false },
+                                       set: { surface.floating?.box.flipY = $0 }),
+                        cancel: cancelTransform,
+                        apply: { applyTransform(document) })
+                } else {
+                    MarqueeOptions(mode: $selectionMode, hasSelection: document.selectionArea != nil,
+                                   canLift: document.stack.paintTarget(for: document.selection) != nil,
+                                   deselect: { document.select(nil) },
+                                   cut: { cutToNewLayer(document) },
+                                   transform: { beginTransform(document) })
+                }
+            }
+        } trailing: {
+            ColorPill(colors: colors, showingPicker: $showingColors)
         }
     }
 
@@ -319,30 +353,33 @@ struct CanvasView: View {
         } trailing: {
             if let document, document.readOnly == nil {
                 // presets open from the brush once it's the active tool
-                Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
-                    get: { tool == .brush },
-                    set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
-                    .panel(isPresented: $showingBrushes) {
-                        BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
-                            .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
-                            .frame(minHeight: 300, idealHeight: 560, maxHeight: 560)
-                    }
-                Toggle("Marquee", systemImage: "lasso", isOn: Binding(
-                    get: { tool == .marquee },
-                    set: { tool = $0 ? .marquee : .brush }))
-                Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
-                    get: { tool == .fill },
-                    set: { tool = $0 ? .fill : .brush }))
-                Toggle("Gradient", systemImage: "square.fill.and.line.vertical.and.square", isOn: Binding(
-                    get: { tool == .gradient },
-                    set: { tool = $0 ? .gradient : .brush }))
-                Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
-                    .panel(isPresented: $showingLayers) {
-                        LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
-                            .environment(document)
-                            .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
-                            .frame(minHeight: 300, idealHeight: 680, maxHeight: 680)
-                    }
+                Group {
+                    Toggle("Brush", systemImage: "paintbrush.pointed", isOn: Binding(
+                        get: { tool == .brush },
+                        set: { _ in if tool == .brush { showingBrushes.toggle() } else { tool = .brush } }))
+                        .panel(isPresented: $showingBrushes) {
+                            BrushList(brushes: $brushes, selection: $brushID, smoothing: $smoothing)
+                                .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
+                                .frame(minHeight: 300, idealHeight: 560, maxHeight: 560)
+                        }
+                    Toggle("Marquee", systemImage: "lasso", isOn: Binding(
+                        get: { tool == .marquee },
+                        set: { tool = $0 ? .marquee : .brush }))
+                    Toggle("Fill", systemImage: Self.fillIcon, isOn: Binding(
+                        get: { tool == .fill },
+                        set: { tool = $0 ? .fill : .brush }))
+                    Toggle("Gradient", systemImage: "square.fill.and.line.vertical.and.square", isOn: Binding(
+                        get: { tool == .gradient },
+                        set: { tool = $0 ? .gradient : .brush }))
+                    Button("Layers", systemImage: "square.3.layers.3d") { showingLayers.toggle() }
+                        .panel(isPresented: $showingLayers) {
+                            LayerList(fillColor: colors.wrappedValue.foreground.cgColor)
+                                .environment(document)
+                                .frame(minWidth: 280, idealWidth: 500, maxWidth: 500)
+                                .frame(minHeight: 300, idealHeight: 680, maxHeight: 680)
+                        }
+                }
+                .disabled(cropping != nil)
             }
             Button("Settings", systemImage: "gearshape") { showingSettings.toggle() }
                 .panel(isPresented: $showingSettings) { SettingsPanel() }
@@ -358,6 +395,14 @@ struct CanvasView: View {
                         .keyboardShortcut("s")
                         .disabled(document?.hasUnsavedChanges != true)
                     Button("Save as Copy…", systemImage: "plus.square.on.square") { copyName = file.name }
+                    Divider()
+                    // ponita can't tell yet that vector shapes move with the canvas
+                    let hasVectors = document?.stack.layers.flattened.contains { $0.kind == .shape } == true
+                    Button { beginCrop() } label: {
+                        Label("Resize Canvas…", systemImage: "crop")
+                        if hasVectors { Text("Not available with vector layers") }
+                    }
+                    .disabled(hasVectors)
                     Divider()
                 }
                 Button("Rename…", systemImage: "pencil") { renaming = file.url }
@@ -428,6 +473,8 @@ struct CanvasView: View {
         }
         .aspectRatio(stack.size, contentMode: .fit)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewSize = $0 }
+        // crop handles can sit outside the canvas
+        .contentShape(Rectangle().inset(by: cropping == nil ? 0 : -100_000))
         // Before the effects, so stroke points land in untransformed canvas space.
         .gesture(StrokeGesture(
             toPixels: { p in
@@ -435,9 +482,13 @@ struct CanvasView: View {
                 return CGPoint(x: p.x * stack.size.width / viewSize.width,
                                y: p.y * stack.size.height / viewSize.height)
             },
-            smoothing: tool == .brush && transforming == nil ? smoothing : 0,
+            smoothing: tool == .brush && transforming == nil && cropping == nil ? smoothing : 0,
             onBegin: { sample in
                 guard document.readOnly == nil else { return }
+                if cropping != nil {
+                    cropping?.beginDrag(at: sample.point, tolerance: 22 * pixelsPerPoint)
+                    return
+                }
                 if let session = transforming {
                     // touches outside the box do nothing
                     transforming?.drag = session.surface.floating.flatMap { floating in
@@ -475,6 +526,7 @@ struct CanvasView: View {
                 }
             },
             onExtend: { samples in
+                if let point = samples.last?.point { cropping?.drag(to: point, lockAspect: lockAspect) }
                 strokeTarget?.extend(to: samples)
                 if var drag = gradientDrag, let point = samples.last?.point {
                     drag.end = point
@@ -504,6 +556,7 @@ struct CanvasView: View {
                 // a cancelled stroke stays painted too, so it's recorded the same way
                 endStroke(document)
                 transforming?.drag = nil
+                cropping?.endDrag()
                 if let preview = gradientDrag?.surface?.preview {
                     gradientDrag?.surface?.preview = nil
                     document.paintGradient(preview)
@@ -665,6 +718,40 @@ struct CanvasView: View {
         commands.append(SelectionEdit(before: session.area, after: area))
         document.record(CommandGroup(name: "Transform", commands: commands))
         document.selectionArea = area
+    }
+
+    private func beginCrop() {
+        guard let document else { return }
+        showingLayers = false
+        showingTimeline = false
+        showingBrushes = false
+        showingColors = false
+        cropping = CropSession(canvas: document.stack.size)
+        // room for the handles, and to drag outward
+        transform = ViewTransform(zoom: 0.8)
+    }
+
+    private func endCrop() {
+        cropping = nil
+        transform = ViewTransform()
+    }
+
+    /// resizes the canvas to the crop box; a failure leaves both as they were
+    private func applyCrop(_ document: Document) async {
+        guard let session = cropping, session.rect != session.canvas else {
+            endCrop()
+            return
+        }
+        let url = file.url
+        do {
+            try await ops.run("Resizing…") { try await document.resize(to: session.rect, url: url) }
+            cache.saved(url)
+            endCrop()
+        } catch {
+            // the resize saves before anything else
+            if !document.hasUnsavedChanges { cache.saved(url) }
+            fileFailure = ("Couldn’t Resize", error)
+        }
     }
 
     private func load() async {
