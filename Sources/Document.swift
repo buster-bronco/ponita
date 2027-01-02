@@ -20,6 +20,8 @@ final class Document {
     let readOnly: String?
     /// the file's flattened image, drawn in place of the layers of a read-only file
     let preview: CGImage?
+    /// false for a file with vector shapes KraKit can't move
+    let canResize: Bool
 
     /// each entry's surface and revision as last saved, by layer filename or keyframe frame
     private var saved: [String: (surface: PaintSurface, revision: Int)]
@@ -32,11 +34,13 @@ final class Document {
     /// a continuous change in progress (slider drag, rename, generator sheet): its name and starting state
     private var session: (name: String, before: LayerTreeEdit.Snapshot)?
 
-    init(stack: LayerStack, selection: Layer.ID?, readOnly: String? = nil, preview: CGImage? = nil) {
+    init(stack: LayerStack, selection: Layer.ID?, readOnly: String? = nil, preview: CGImage? = nil,
+         canResize: Bool = true) {
         self.stack = stack
         self.selection = selection
         self.readOnly = readOnly
         self.preview = preview
+        self.canResize = canResize
         self.time = stack.animation?.currentTime ?? 0
         self.saved = stack.entries.mapValues { ($0, $0.revision) }
         self.savedSelection = stack.layers.selectedID

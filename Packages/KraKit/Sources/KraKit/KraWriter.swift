@@ -58,6 +58,8 @@ extension KraArchive {
         case unsupportedColorSpace(String)
         /// a new image with no pixels
         case emptyImage
+        /// vector shapes in a form `canMove` rules out
+        case unmovableShapes(String)
     }
 
     /// writes `save` to `url`, keeping everything else from the file at `source`
@@ -203,6 +205,14 @@ private struct KraWriter {
                 for offset in keyframes.root.allDescendants(where: { $0.name == "offset" }) { shift(offset) }
                 outputs[dir + file] = Output(data: Self.xml(keyframes.root, doctype: Self.keyframesDoctype),
                                              compressed: true)
+            }
+            // points per pixel
+            let scale = ["x-res", "y-res"].map { 72 / (image.attributes[$0].flatMap(Double.init) ?? 300) }
+            for path in source?.shapePaths ?? [] where sourceHas(path) {
+                guard let data = try source?.data(at: path),
+                      let shapes = VectorShapes.moved(data, x: Double(save.x) * scale[0], y: Double(save.y) * scale[1])
+                else { throw KraArchive.WriteError.unmovableShapes(path) }
+                outputs[path] = Output(data: shapes, compressed: true)
             }
         }
 

@@ -396,13 +396,11 @@ struct CanvasView: View {
                         .disabled(document?.hasUnsavedChanges != true)
                     Button("Save as Copy…", systemImage: "plus.square.on.square") { copyName = file.name }
                     Divider()
-                    // ponita can't tell yet that vector shapes move with the canvas
-                    let hasVectors = document?.stack.layers.flattened.contains { $0.kind == .shape } == true
                     Button { beginCrop() } label: {
                         Label("Resize Canvas…", systemImage: "crop")
-                        if hasVectors { Text("Not available with vector layers") }
+                        if document?.canResize == false { Text("Not available with this file's old vector format") }
                     }
-                    .disabled(hasVectors)
+                    .disabled(document?.canResize == false)
                     Divider()
                 }
                 Button("Rename…", systemImage: "pencil") { renaming = file.url }
@@ -772,7 +770,8 @@ struct CanvasView: View {
                 ?? stack.layers.flattened.first { paintable.contains($0.id) }?.id
                 ?? stack.layers.selectedID
             document = Document(stack: stack, selection: selection,
-                                readOnly: decoded.document.unwritableColorSpace, preview: decoded.preview)
+                                readOnly: decoded.document.unwritableColorSpace, preview: decoded.preview,
+                                canResize: decoded.document.canMove)
             if let document { cache.store(document, for: url) }
         } catch {
             message = "Couldn't open: \(error)"

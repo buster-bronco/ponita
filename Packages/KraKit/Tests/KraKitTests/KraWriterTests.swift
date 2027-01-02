@@ -400,3 +400,30 @@ func croppingKeepsWhatIsOffTheCanvas(_ file: String) throws {
                           animation: nil)
     #expect(doc.reframed(x: 3, y: 5, width: 10, height: 10).layers == [clone])
 }
+
+// Krita reads shapes from their page, whatever the layer's own offset
+@Test func croppingMovesVectorShapes() throws {
+    let source = fixture("vector-shapes")
+    let kra = try KraArchive(url: source)
+    let doc = try kra.document()
+    #expect(doc.canMove && !kra.shapePaths.isEmpty)
+    let small = temporaryURL(), back = temporaryURL()
+    defer { for url in [small, back] { try? FileManager.default.removeItem(at: url) } }
+    func move(_ x: Int, _ y: Int, to url: URL, from source: URL) throws -> [[Double]] {
+        try KraArchive.save(KraSave(x: x, y: y, width: doc.width, height: doc.height, layers: doc.layers,
+                                    animation: doc.animation, pixels: [:], merged: nil), to: url, from: source)
+        return try pages(url)
+    }
+    func pages(_ url: URL) throws -> [[Double]] {
+        let kra = try KraArchive(url: url)
+        return try kra.shapePaths.sorted().map { path in
+            let svg = try AEXMLDocument(xml: kra.data(at: path)).root
+            return (svg.attributes["viewBox"] ?? "").split(separator: " ").compactMap { Double($0) }
+        }
+    }
+    let before = try pages(source)
+    let points = 72 / Double(doc.resolution)
+    #expect(try move(25, 50, to: small, from: source)
+            == before.map { [$0[0] + 25 * points, $0[1] + 50 * points, $0[2], $0[3]] })
+    #expect(try move(-25, -50, to: back, from: small) == before)
+}

@@ -15,14 +15,16 @@ public struct KraDocument: Sendable {
     public let layers: [Layer]
     /// nil for a file with no animation settings saved.
     public let animation: Animation?
+    /// whether every vector shape can follow a moved canvas
+    public internal(set) var canMove = true
 
     /// the document on a canvas `width` × `height` with its top-left at `x`, `y` of this one
     public func reframed(x: Int, y: Int, width: Int, height: Int) -> KraDocument {
         func moved(_ layers: [Layer]) -> [Layer] {
             layers.map { layer in
                 var layer = layer
-                // a clone's offset is from the layer it copies
-                if layer.kind != .clone {
+                // a clone's offset is from the layer it copies, and vector shapes hold their own
+                if layer.kind != .clone, layer.kind != .shape {
                     layer.x -= x
                     layer.y -= y
                 }
@@ -37,7 +39,7 @@ public struct KraDocument: Sendable {
             }
         }
         return KraDocument(name: name, width: width, height: height, colorSpace: colorSpace, resolution: resolution,
-                           layers: moved(layers), animation: animation)
+                           layers: moved(layers), animation: animation, canMove: canMove)
     }
 }
 
@@ -55,7 +57,8 @@ extension KraArchive {
             colorSpace: image.attributes["colorspacename"] ?? "RGBA",
             resolution: image.attributes["x-res"].flatMap(Double.init).map { Int($0.rounded()) } ?? 300,
             layers: parseLayers(image["layers"], in: name),
-            animation: index.flatMap { Animation($0.root) } ?? Animation(image["animation"]))
+            animation: index.flatMap { Animation($0.root) } ?? Animation(image["animation"]),
+            canMove: try shapePaths.allSatisfy { VectorShapes.moved(try data(at: $0), x: 0, y: 0) != nil })
     }
 
     /// Layer tree from maindoc.xml, top of stack first.
